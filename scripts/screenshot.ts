@@ -1,5 +1,8 @@
 import { chromium } from '@playwright/test'
-import { resolve } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 
 const EXT = resolve('dist/chrome')
 
@@ -17,7 +20,10 @@ const id = new URL(sw!.url()).host
 const page = await ctx.newPage()
 await page.goto(`chrome-extension://${id}/options.html`)
 await page.waitForSelector('.cap')
-await page.screenshot({ path: 'docs/settings.png' })
+// Playwright writes PNG or JPEG only, so convert with cwebp.
+const png = join(mkdtempSync(join(tmpdir(), 'vimplug-')), 'settings.png')
+await page.screenshot({ path: png })
 
 await ctx.close()
-console.info('wrote docs/settings.png')
+execFileSync('cwebp', ['-quiet', '-q', '80', '-resize', '1000', '0', png, '-o', 'docs/settings.webp'])
+console.info('wrote docs/settings.webp')
