@@ -6,7 +6,7 @@ Scroll, follow links, switch tabs, search a page and select text without leaving
 row. Normal-mode actions are rebindable, and the configuration is one block of text you
 can read, version and carry between machines.
 
-<img src="docs/settings.webp" alt="The settings page, listing each action beside the key that runs it" width="720">
+<img src="docs/demo.webp" alt="vimplug on an article: j and k scroll, f labels every link, / finds every match of a word" width="720">
 
 ## Why this exists
 
@@ -191,6 +191,8 @@ The settings page has two views over one configuration. **Keys** lists every act
 its key; click a key and press the one you want. **Text** is the same configuration as
 text. The Keys view edits that text in place through the parser's source spans, so your
 comments and layout survive a rebind.
+
+<img src="docs/settings.webp" alt="The settings page, listing each action beside the key that runs it" width="720">
 
 ```
 map <C-d> scrollHalfDown
