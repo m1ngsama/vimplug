@@ -6,7 +6,7 @@ Scroll, follow links, switch tabs, search a page and select text without leaving
 row. Normal-mode actions are rebindable, and the configuration is one block of text you
 can read, version and carry between machines.
 
-<img src="docs/settings.png" alt="The settings page, listing each action beside the key that runs it" width="720">
+<img src="docs/settings.webp" alt="The settings page, listing each action beside the key that runs it" width="720">
 
 ## Why this exists
 
