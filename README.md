@@ -6,7 +6,7 @@ Scroll, follow links, switch tabs, search a page and select text without leaving
 row. Normal-mode actions are rebindable, and the configuration is one block of text you
 can read, version and carry between machines.
 
-<img src="docs/demo.webp" alt="vimplug on an article: j and k scroll, f labels every link, / finds every match of a word" width="720">
+<img src="docs/demo.webp" alt="vimplug on an article, with a panel naming each key as it is pressed: j and k scroll, f labels every link, / finds every match of a word, n steps between matches" width="820">
 
 ## Why this exists
 
