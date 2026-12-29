@@ -9,7 +9,7 @@
   <a href="#install"><strong>Install</strong></a> ·
   <a href="#keys">Keys</a> ·
   <a href="#configuration">Settings</a> ·
-  <a href="https://github.com/m1ngsama/vimplug/releases/latest">Latest release</a>
+  <a href="https://github.com/m1ngsama/vimplug/releases/latest">Releases</a>
 </p>
 
 <p align="center">
@@ -20,8 +20,8 @@
 
 | Setup | Download |
 | --- | --- |
-| [Safari](#safari) | [Mac app (.zip)](https://github.com/m1ngsama/vimplug/releases/latest/download/vimplug-safari.zip) |
-| [Chrome or Edge](#chrome-or-edge) | [Extension (.zip)](https://github.com/m1ngsama/vimplug/releases/latest/download/vimplug-chrome.zip) |
+| [Safari](#safari) | [Mac app](https://github.com/m1ngsama/vimplug/releases/latest/download/vimplug-safari.zip) |
+| [Chrome or Edge](#chrome-or-edge) | [Extension](https://github.com/m1ngsama/vimplug/releases/latest/download/vimplug-chrome.zip) |
 
 Updates are manual. See the [changelog](CHANGELOG.md) for what's new.
 
