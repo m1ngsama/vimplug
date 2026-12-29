@@ -216,6 +216,56 @@ test.describe('IME composition', () => {
 })
 
 test.describe('mode indicator', () => {
+  test('pausing on a prefix shows help without taking focus until Escape', async ({ page }) => {
+    await loadEngine(page, `${base}/tall`)
+    await page.keyboard.press('g')
+    expect((await state(page)).panels).toBe(0)
+    await expect.poll(async () => (await state(page)).panels).toBe(1)
+    expect((await state(page)).focusInOverlay).toBe(false)
+    await page.keyboard.press('Escape')
+    expect((await state(page)).panels).toBe(0)
+  })
+
+  test('completing a sequence still runs it and retires the prefix help', async ({ page }) => {
+    await loadEngine(page, `${base}/tall`)
+    await page.evaluate(() => window.scrollTo(0, 800))
+    await page.keyboard.press('g')
+    await expect.poll(async () => (await state(page)).panels).toBe(1)
+    await page.keyboard.press('g')
+    await expect.poll(async () => (await state(page)).scrollY).toBe(0)
+    expect((await state(page)).panels).toBe(0)
+  })
+
+  test('focus in an input cancels a prefix before help appears', async ({ page }) => {
+    await loadEngine(page, `${base}/textarea`)
+    await page.keyboard.press('g')
+    await page.locator('textarea').focus()
+    await page.keyboard.press('g')
+    await page.waitForTimeout(600)
+    expect((await state(page)).panels).toBe(0)
+    await expect(page.locator('textarea')).toHaveValue('g')
+  })
+
+  test('site-specific prefix help accepts a modified second key', async ({ page }) => {
+    const dsl = 'site 127.0.0.1 {\n  map g<C-d> scrollDown\n}'
+    await loadEngine(page, `${base}/tall`, dsl)
+    await page.keyboard.press('g')
+    await expect.poll(async () => (await state(page)).panels).toBe(1)
+    await page.keyboard.press('Control+d')
+    await expect.poll(async () => (await state(page)).scrollY).toBeGreaterThan(0)
+    expect((await state(page)).panels).toBe(0)
+  })
+
+  test('an input method retires prefix help and the pending key', async ({ page }) => {
+    await loadEngine(page, `${base}/tall`)
+    await page.keyboard.press('y')
+    await expect.poll(async () => (await state(page)).panels).toBe(1)
+    await composingKey(page, 'j', 'KeyJ')
+    expect((await state(page)).panels).toBe(0)
+    await page.keyboard.press('j')
+    await expect.poll(async () => (await state(page)).scrollY).toBeGreaterThan(0)
+  })
+
   test('normal mode shows nothing', async ({ page }) => {
     await loadEngine(page, `${base}/tall`)
     await expect.poll(async () => (await state(page)).panels).toBe(0)

@@ -1,6 +1,8 @@
 import { filterRows, type Row } from './filter.ts'
 import { applyTheme, type Tokens } from '../../shared/theme.ts'
 import { styleShadow } from '../shadow-style.ts'
+import { activeDialog, deepActiveElement } from '../focus.ts'
+import { fromInputMethod } from '../composition.ts'
 
 export interface Overlay {
   close(): void
@@ -76,7 +78,10 @@ export function openOverlay(cfg: OverlayConfig): Overlay {
   wrap.append(panel)
   shadow.append(wrap)
   applyTheme(host, cfg.theme)
-  document.body.append(host)
+  const origin = deepActiveElement(document)
+  const dialog = activeDialog(origin)
+  const container = dialog ?? document.body
+  container.append(host)
 
   let shown: Row[] = cfg.rows
   let cursor = 0
@@ -85,10 +90,14 @@ export function openOverlay(cfg: OverlayConfig): Overlay {
   const close = (reason: CloseReason = 'cancel') => {
     if (closed) return
     closed = true
+    dialog?.removeEventListener('close', cancel)
     document.removeEventListener('keydown', guard, true)
+    if (dialog?.matches(':modal') && origin instanceof HTMLElement) origin.focus({ preventScroll: true })
     host.remove()
     cfg.onClose(reason)
   }
+  const cancel = () => close()
+  dialog?.addEventListener('close', cancel)
 
   let rows = cfg.rows
   const render = () => {
@@ -131,6 +140,7 @@ export function openOverlay(cfg: OverlayConfig): Overlay {
   }
 
   input.addEventListener('keydown', e => {
+    if (fromInputMethod(e)) return
     if (cfg.history && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault()
       recall(e.key === 'ArrowUp' ? 1 : -1)
@@ -177,7 +187,8 @@ export function openOverlay(cfg: OverlayConfig): Overlay {
   })
 
   const guard = (e: KeyboardEvent) => {
-    if (closed || e.target === host) return
+    if (closed || e.target === host || e.composedPath().includes(host)) return
+    if (!host.isConnected || (dialog && !dialog.matches(':modal'))) return close()
     e.preventDefault()
     e.stopImmediatePropagation()
     input.focus()

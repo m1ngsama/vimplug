@@ -2,6 +2,7 @@ import { Matcher } from '../shared/matcher.ts'
 import { resolveForHost, DEFAULT_DSL } from '../shared/config.ts'
 import { ModeMachine, needsKeydown, type Mode } from './mode.ts'
 import { fromEvent } from './event-keys.ts'
+import { fromInputMethod, trackComposition } from './composition.ts'
 import { boundKeyIds, shouldHandle } from './dispatch.ts'
 import { deepActiveElement, modeForFocus, ownsEscape } from './focus.ts'
 import { runAction, openTarget, type ActionContext } from './actions/index.ts'
@@ -79,6 +80,12 @@ async function main(): Promise<void> {
     window.matchMedia('(prefers-color-scheme: dark)').matches,
   )
   const indicator = createIndicator(theme)
+  const cancelPrefix = () => {
+    count.reset()
+    if (!matcher.pending) return
+    matcher.reset()
+    indicator.prefix(matcher)
+  }
   const scroller = new Scroller(
     () => site.options,
     () => deepActiveElement(document),
@@ -88,6 +95,7 @@ async function main(): Promise<void> {
   document.addEventListener(
     'mousedown',
     e => {
+      cancelPrefix()
       const at = e.composedPath()[0]
       if (at instanceof Element) clicked = at
     },
@@ -97,7 +105,7 @@ async function main(): Promise<void> {
   let hint: HintSession | null = null
   let heldFromHint = false
 
-  // Set before building: the input focuses synchronously, and focusin would re-sync the mode first.
+  // The overlay focuses its input synchronously.
   let overlayOpen = false
   const finder = createFind(theme)
   void loadFindHistory(incognito)
@@ -205,7 +213,7 @@ async function main(): Promise<void> {
             rememberPosition(origin)
             finder.select()
           }
-          modes.enter('normal')
+          syncMode()
         },
         id => dispatch(id, null),
         theme,
@@ -221,35 +229,24 @@ async function main(): Promise<void> {
     },
   }
 
-  // Safari ends composition before the final keydown, so isComposing is false on it; justEnded covers that key.
-  let composing = false
-  let justEnded = false
-  document.addEventListener('compositionstart', () => (composing = true), true)
-  document.addEventListener(
-    'compositionend',
-    () => {
-      composing = false
-      justEnded = true
-      setTimeout(() => (justEnded = false), 0)
-    },
-    true,
-  )
-
-  const fromInputMethod = (e: KeyboardEvent): boolean =>
-    composing || justEnded || e.isComposing || e.keyCode === 229
+  const cancelInput = () => {
+    cancelPrefix()
+    passNext = false
+    if (hint || awaitingMark) modes.enter('normal')
+  }
+  const onComposition = () => {
+    if (hint) indicator.flash('Hints need the input method off')
+    cancelInput()
+  }
+  trackComposition(onComposition)
 
   const onKeydown = (e: KeyboardEvent) => {
-    if (fromInputMethod(e)) {
-      if (hint) {
-        modes.enter('normal')
-        indicator.flash('Hints need the input method off')
-      }
-      return
-    }
+    if (fromInputMethod(e)) return onComposition()
     if (passNext) {
       if (!MODIFIER_KEYS.has(e.key)) passNext = false
       return
     }
+    if (modes.current !== 'normal' && (e.metaKey || e.altKey || e.ctrlKey) && !cancels(e)) return
     if (e.repeat && heldFromHint) {
       e.preventDefault()
       return
@@ -311,7 +308,7 @@ async function main(): Promise<void> {
     if (MODIFIER_KEYS.has(e.key)) return
 
     const key = fromEvent(e)
-    if (!shouldHandle(key, boundIds, keyMatching)) return
+    if (!matcher.pending && !shouldHandle(key, boundIds, keyMatching)) return
 
     if (!matcher.pending && count.feed(key)) {
       e.preventDefault()
@@ -319,6 +316,7 @@ async function main(): Promise<void> {
     }
 
     const r = matcher.step(key)
+    indicator.prefix(matcher)
     if (r.kind === 'none') count.reset()
     if (r.kind === 'match' && dispatch(r.action, keyId(key, keyMatching), count.take())) {
       e.preventDefault()
@@ -335,6 +333,11 @@ async function main(): Promise<void> {
   const setHatch = (on: boolean) => {
     if (on && !escapeHatch) {
       escapeHatch = e => {
+        // WebKit can remove the focused field without firing focusout.
+        if (modes.current === 'insert' && !focused?.isConnected) {
+          syncMode()
+          if (needsKeydown(modes.current)) return onKeydown(e)
+        }
         if (e.key !== 'Escape' || fromInputMethod(e)) return
         if (modes.current !== 'insert') return modes.enter('normal')
         const field = deepActiveElement(document)
@@ -359,7 +362,7 @@ async function main(): Promise<void> {
     document.removeEventListener('keydown', onKeydown, true)
     document.removeEventListener('keyup', onKeyup, true)
     attached = false
-    matcher.reset()
+    cancelPrefix()
     scroller.releaseAll()
   }
   modes.onChange((next, prev) => {
@@ -377,19 +380,44 @@ async function main(): Promise<void> {
   })
 
   // A key held while the window loses focus never sends its keyup.
-  window.addEventListener('blur', () => scroller.releaseAll())
+  const releaseKeys = () => {
+    cancelInput()
+    scroller.releaseAll()
+  }
+  window.addEventListener('blur', releaseKeys)
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) scroller.releaseAll()
+    if (document.hidden) releaseKeys()
   })
 
+  let focused: Element | null = null
+  const attributes = new MutationObserver(() => syncMode())
   const syncMode = () => {
     if (overlayOpen) return
-    modes.enter(modeForFocus(deepActiveElement(document)))
+    const field = deepActiveElement(document)
+    if (focused !== field) {
+      attributes.disconnect()
+      focused = field
+      if (field) attributes.observe(field, { attributeFilter: ['role', 'type', 'contenteditable'] })
+      // Focus moves within a shadow root do not reach the document.
+      let root = field?.shadowRoot ?? field?.getRootNode()
+      while (root instanceof ShadowRoot) {
+        watchFocus(root)
+        root = root.host.getRootNode()
+      }
+    }
+    modes.enter(modeForFocus(field))
   }
-  document.addEventListener('focusin', syncMode, true)
-  // focusout fires before the new element takes focus.
-  document.addEventListener('focusout', () => queueMicrotask(syncMode), true)
+  const onFocus = () => {
+    syncMode()
+  }
+  const onFocusOut = () => queueMicrotask(syncMode)
+  const watchFocus = (root: Document | ShadowRoot) => {
+    // WebKit fires focus without focusin on native date and time inputs.
+    root.addEventListener('focus', onFocus, true)
+    root.addEventListener('focusout', onFocusOut, true)
+  }
 
+  watchFocus(document)
   syncMode()
   if (needsKeydown(modes.current)) attach()
 
@@ -398,8 +426,10 @@ async function main(): Promise<void> {
       const m = msg as { type?: unknown; x?: number; y?: number } | null
       if (m?.type === 'scrollTo') window.scrollTo(m.x ?? 0, m.y ?? 0)
       if (m?.type !== 'focusTop') return
-      ;(document.activeElement as HTMLElement | null)?.blur()
+      // WebKit can leave the iframe focused if it blurs before its parent window takes focus.
+      const frame = document.activeElement
       window.focus()
+      if (frame instanceof HTMLIFrameElement) frame.blur()
     })
   }
 
