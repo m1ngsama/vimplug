@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>vimplug · GitHub social preview</title>
+  <style>
+    :root {
+      font: min(0.78125vw, 1.5625vh) "Helvetica Neue", Helvetica, Arial, sans-serif;
+      background: #100f0e;
+      color: #fcfaf3;
+    }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+    main {
+      position: relative;
+      overflow: hidden;
+      width: 128rem;
+      height: 64rem;
+      background: radial-gradient(ellipse at 77% 25%, #393731, #22211e 46%, #191917 87%);
+    }
+    main::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(#ffedc136 0.11rem, transparent 0.16rem) center / 2.6rem 2.6rem;
+      mask-image: linear-gradient(90deg, transparent 32%, black 74%);
+    }
+    header { position: absolute; top: 17.5rem; left: 9rem; }
+    h1 {
+      display: flex;
+      align-items: center;
+      gap: 2.2rem;
+      margin: 0 0 3.6rem -0.7rem;
+      font-size: 11.4rem;
+      line-height: 1;
+      letter-spacing: -0.55rem;
+    }
+    img { width: 11.2rem; height: 11.2rem; transform: translateY(0.45rem); }
+    p { margin: 0; font-size: 5.4rem; line-height: 1.13; letter-spacing: -0.16rem; color: #dedbd2; }
+    strong { color: #ffd76e; font-weight: 500; }
+    .pad {
+      position: absolute;
+      top: 9.3rem;
+      left: 71.8rem;
+      transform: matrix(0.96, -0.28, 0.38, 0.88, 0, 0) scale(0.96);
+      display: grid;
+      grid-template-columns: repeat(2, 18rem);
+      gap: 1.35rem;
+      padding: 2.6rem;
+      background: linear-gradient(140deg, #555550, #353431 56%, #292925);
+      border-radius: 5rem;
+      box-shadow: inset 0 0.25rem 0.3rem #ffffff60, inset 0 -0.25rem 0.3rem #0008,
+                  0 1.6rem #20201e, 0 1.85rem #b99141, 0 2.4rem #191917,
+                  0 4rem 4rem #000b, 0 3rem 1.4rem #0007;
+    }
+    .pad::before {
+      content: "";
+      position: absolute;
+      inset: 2rem;
+      border-radius: 3.55rem;
+      background: #10100f;
+      box-shadow: 0 0.15rem 0.18rem #fff3;
+    }
+    .key {
+      --top: #4b4b48;
+      --bottom: #333431;
+      --edge: #21211f;
+      position: relative;
+      height: 18rem;
+      background: linear-gradient(130deg, var(--bottom), var(--edge) 66%);
+      border-radius: 2.8rem;
+      box-shadow: inset 0 -0.2rem 0.3rem #0004, 0 0.45rem 0.6rem #0009;
+    }
+    .gold { --top: #ffe59a; --bottom: #ffce59; --edge: #b58729; color: #292316; }
+    .ivory { --top: #fffcf2; --bottom: #dedbd1; --edge: #9b978b; color: #232320; }
+    .face {
+      position: absolute;
+      inset: -2.2rem 0.55rem 3rem;
+      display: grid;
+      place-items: center;
+      border-radius: 2.45rem;
+      background: linear-gradient(150deg, var(--top), var(--bottom));
+      box-shadow: inset 0.18rem 0.22rem 0.28rem #fff6, 0 0.16rem 0.24rem #0003;
+      font: bold 10rem/1 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    }
+    .slash { transform: skew(-13deg); }
+    svg {
+      position: absolute;
+      top: 1.9rem;
+      right: 1.9rem;
+      width: 3.1rem;
+      height: 3.1rem;
+      stroke: currentColor;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+      opacity: 0.76;
+    }
+    .home::after {
+      content: "";
+      position: absolute;
+      bottom: 1.4rem;
+      width: 3.6rem;
+      height: 0.45rem;
+      border-radius: 1rem;
+      box-shadow: 0 0.16rem 0.12rem #0004, inset 0 0.16rem 0.12rem #fff9;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1><img src="../assets/icon-512.png" alt="">vimplug</h1>
+      <p><strong>Vim keys</strong> for<br>Safari and Chrome</p>
+    </header>
+    <div class="pad" aria-hidden="true">
+      <div class="key gold">
+        <div class="face home">f
+          <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19"/></svg>
+        </div>
+      </div>
+      <div class="key">
+        <div class="face"><span class="slash">/</span>
+          <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        </div>
+      </div>
+      <div class="key ivory">
+        <div class="face home">j
+          <svg viewBox="0 0 24 24"><path d="M12 3v18m-7-7 7 7 7-7"/></svg>
+        </div>
+      </div>
+      <div class="key ivory">
+        <div class="face">k
+          <svg viewBox="0 0 24 24"><path d="M12 21V3m-7 7 7-7 7 7"/></svg>
+        </div>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

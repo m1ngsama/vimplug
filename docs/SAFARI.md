@@ -7,36 +7,31 @@ engine depends on it. iOS and iPadOS are not supported.
 
 ## Installing
 
-README has the steps for the prebuilt app. Building it yourself needs Xcode — Safari loads
-a web extension only from inside an app bundle, and only Xcode builds one.
+For the prebuilt app, follow the [Safari install steps](../README.md#safari).
+To build the host app yourself, install Xcode and run these commands in the repository.
 
 ```sh
-pnpm install && pnpm build:app
+pnpm install --frozen-lockfile
+pnpm build:app
 ```
 
-That leaves `dist/vimplug.app`, a universal binary, ad-hoc signed and stamped with the
-version from `package.json`. Copy it over the installed app and open it once; the app's
-only job is to register the extension with Safari.
+The build produces `dist/vimplug.app`, a universal app signed ad hoc with the
+version from `package.json`. Copy it to Applications and open it once to register
+the extension with Safari.
 
-```sh
-ditto dist/vimplug.app /Applications/vimplug.app
-```
-
-The app is signed ad-hoc rather than left unsigned because entitlements are only written
-when something signs, and Safari will not load an appex that lost its sandbox entitlement.
-An ad-hoc signature satisfies Safari but not Gatekeeper, so a copy that reaches a Mac
-through a browser or AirDrop arrives quarantined and is refused. `curl` does not
-quarantine what it downloads, which is why README installs with it;
-`xattr -dr com.apple.quarantine /Applications/vimplug.app` clears a copy that was.
+The signing step embeds the sandbox entitlement that Safari requires. macOS can
+still block an app downloaded through a browser or AirDrop because the release
+build is unnotarized. Review [Apple’s guidance](https://support.apple.com/en-us/102445)
+if you see a security warning.
 
 To sign with an [Apple Development certificate](https://developer.apple.com/help/account/certificates/certificates-overview)
-instead, pass its team ID. Safari then keeps the extension across restarts without "Allow
-unsigned extensions". Xcode > Settings > Accounts creates the certificate, and the team ID
-is the `OU` in its subject.
+on your Mac, create the certificate in **Xcode → Settings → Accounts**. Replace
+`YOUR_TEAM_ID` below with the `OU` value from the certificate subject. Safari
+then keeps the extension across restarts without “Allow Unsigned Extensions”.
 
 ```sh
 security find-certificate -c "Apple Development" -p | openssl x509 -noout -subject
-DEVELOPMENT_TEAM=<team id> pnpm build:app
+DEVELOPMENT_TEAM=YOUR_TEAM_ID pnpm build:app
 ```
 
 `pnpm package:app` zips the app as `dist/vimplug-safari.zip`. The Release workflow runs it
@@ -44,13 +39,12 @@ on a macOS runner and attaches the zip to each published release.
 
 ## Distribution and signing
 
-The release build is ad-hoc signed, so "Allow unsigned extensions" must be re-ticked at
-every Safari launch. Tracked in [#10](https://github.com/m1ngsama/vimplug/issues/10). The
-facts, current as of Safari 26:
+Safari resets "Allow Unsigned Extensions" each time it quits. The project’s
+[signing discussion](https://github.com/m1ngsama/vimplug/issues/10) covers the
+current release policy.
 
-- **Only two ways exist to ship a build that installs permanently**: the Mac App Store, or
-  an app signed with a Developer ID certificate and notarized. Both require the $99/year membership; Developer
-  ID certificates and `notarytool` are issued to paid members only.
+- **Public distribution** through the Mac App Store or with a notarized Developer ID
+  build requires Apple Developer Program membership.
 - **Developer ID works outside the App Store as of Safari 18.4** (macOS 15.4). Before that,
   App Store distribution was the only route that avoided the unsigned-extensions toggle, so
   older answers saying otherwise are out of date. This matters here: it means shipping a
@@ -169,11 +163,20 @@ each pinned by a test in `src/shared/manifest-def.test.ts`:
 | `options_ui.open_in_tab` | Ignored. Emitted for Chrome only. |
 | `history`, `bookmarks`, `sessions` permissions | Rejected. Requested for Chrome only. |
 
-Without those three permissions Safari degrades rather than breaks: `o` still searches
-open tabs and still opens URLs and searches, but offers no history or bookmarks; `b` finds
-nothing. Every call is guarded, so the absent APIs produce empty results instead of errors.
-`X` falls back to a stack of our own in `storage.session`: the last 25 tabs closed since
-Safari started, reopened at their URL and position but without their back history.
+Without these permissions, `o` can still search open tabs, open a URL or run a web
+search. `b` and `B` explain why Safari bookmarks are unavailable. vimplug stores up
+to 25 closed tabs in `storage.session`. `X` restores the last one. In `T`, type
+`:closed` and an optional search term to select a closed URL. Both actions respect
+the boundary between normal and private windows. The tab reopens at its old position
+in the window it belonged to when you closed it. If that window is gone, the
+tab opens in the current window. Moving a tab with `W` leaves the list unchanged.
+The browser does not restore the tab's back history.
+
+`W` requests a new window with the same URL and browsing mode. Before closing
+the original tab, vimplug checks its URL, window, index and browsing mode again.
+If any have changed, the original stays open. The new page does not carry over
+unsaved form data. If the startup request fails, vimplug keeps searches in memory
+and avoids reading or writing regular marks.
 
 ## `excludeMatches` is ignored
 
@@ -182,13 +185,43 @@ Safari accepts `scripting.registerContentScripts` but silently ignores `excludeM
 instead loads `bootstrap.js`, which confirms the site is enabled before importing the
 engine, and does nothing if it cannot confirm. See `src/background/injection.ts`.
 
-## Manual checklist
+## Testing with system WebKit
 
-Safari extensions cannot be driven by Playwright, and safaridriver cannot load an
-extension at all. But Safari is WebKit, and `pnpm test:engine` runs the engine in WebKit,
-so scrolling, modes, focus, counts, hints, overlays, find and input-method handling are
-all covered automatically. What is left here is the part that is not the engine: Safari's
-own extension plumbing, which nothing but Safari can answer for.
+Run `pnpm test:webkit` on macOS 15.4 or later with Xcode. The command builds
+`dist/safari` and loads it through `WKWebExtensionController` in offscreen
+`WKWebView` instances. The test uses an in-memory data store and limits website access to
+`127.0.0.1`. It leaves Safari and its settings alone.
+
+The test waits for the background worker to register the content script and checks
+that the engine starts in both the main page and an iframe. It sends synthetic
+keystrokes and checks how WebKit handles each command.
+
+- `Option+f` requests two links in order, both with `shouldBeActive` set to `false`.
+  The host records the requests without opening any tabs.
+- Moving from a button to a field in the same open shadow root leaves `x` to
+  the field. The host inserts the text, moves back to the button and checks
+  that `gi` returns to the field containing `x`.
+- Snapshots check that `/` highlights text directly under an open shadow root
+  and inside a child `div`. Both highlights clear when the query stops matching.
+- `MA` saves a position in the first tab. Pressing `` `A `` in a second tab
+  activates the first and restores its position without scrolling the second.
+- `W` requests the current URL in a private window. The host declines the first
+  request and accepts the second. Only the second triggers a close request.
+- The host reports a tab opening and closing. Pressing `X` requests that URL in
+  the same window at the original index, with the new tab active.
+- Pressing `Option+p` twice pins and unpins the host tab. Pressing `Option+m`
+  twice mutes and unmutes it.
+- `zi`, `zo` and `z0` change page zoom. `gF` returns focus to the main page.
+  Two ordinary visits reuse a cached script. Pressing `R` fetches a new copy.
+
+On macOS 15.7.3, bare text next to a block element in the same shadow root
+remained uncolored even when the page applied its own highlight. This matches
+[WebKit bug 320445](https://bugs.webkit.org/show_bug.cgi?id=320445).
+
+Physical keyboard shortcuts, input method candidates, the Safari tab bar,
+audio playback and network caching still need a check in Safari.
+
+## Manual checklist
 
 Run these by hand before a release, with the extension loaded per "Loading for
 development" above. Serve fixtures over HTTP — content scripts do not match `about:blank`
@@ -206,7 +239,7 @@ python3 -m http.server 8000
 | 3 | The settings page is reachable | Settings > Extensions > vimplug > Settings | The page opens. Safari ignores `open_in_tab`, so this button is the only way in. |
 | 4 | Settings reach the page | Rebind "Scroll down" to `d`, then export from Text, edit the file, import it back | The rebind works on any page and the edited configuration is in force |
 | 5 | The toolbar button | Click it on any site | The badge reads `off`, the page reloads, keys do nothing; clicking again restores it. No automated counterpart on any platform: Playwright drives pages, not the browser's own toolbar. |
-| 6 | Permissions Safari withholds | Press `o` and type part of an open tab's title; then press `b`; then close a tab with `x` and press `X` | The tab is offered and Enter switches to it. `b` finds nothing and does not throw. `X` reopens the closed tab where it was — Safari grants no `history`, `bookmarks` or `sessions`. |
+| 6 | Permissions Safari withholds | Press `o` and type part of an open tab's title; then press `b`; then close a tab with `x` and press `X` | The tab is offered and Enter switches to it. `b` explains why bookmarks are unavailable. `X` reopens the closed tab where it was. Close it again, press `T`, type `:closed` and select its URL to restore it. |
 | 7 | Storage survives a restart | Scroll down, press `Ma`, quit and reopen Safari, press `` `a `` | The position is restored |
 | 8 | The installed app registers the extension | Install the release zip as README describes, open the app once | vimplug appears under Settings > Extensions without any temporary extension loaded. This is the path README sends people down, and only an ad-hoc signed bundle in Safari can confirm it. |
 
