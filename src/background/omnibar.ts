@@ -1,3 +1,5 @@
+import { rankPages } from '../shared/search.ts'
+
 export type SuggestionKind = 'tab' | 'bookmark' | 'history'
 
 export interface Suggestion {
@@ -10,31 +12,16 @@ export interface Suggestion {
 
 const KIND_WEIGHT: Record<SuggestionKind, number> = { tab: 100, bookmark: 50, history: 0 }
 
-function score(item: Suggestion, query: string): number {
-  const title = item.title.toLowerCase()
-  let n = KIND_WEIGHT[item.kind]
-
-  if (query !== '' && title.startsWith(query)) n += 20
-  n += Math.min(10, (item.visits ?? 0) / 10)
-
-  return n
-}
-
 export function rankSuggestions(items: Suggestion[], query: string): Suggestion[] {
-  const q = query.toLowerCase().trim()
-  const terms = q.split(/\s+/).filter(Boolean)
-
-  const matched = items.filter(i => {
-    if (!i.url) return false
-    const hay = `${i.title} ${i.url}`.toLowerCase()
-    return terms.every(t => hay.includes(t))
+  const ranked = rankPages(items, query, item => ({
+    title: item.title,
+    url: item.url,
+    weight: KIND_WEIGHT[item.kind] + Math.min(10, (item.visits ?? 0) / 10),
+  }))
+  const seen = new Set<string>()
+  return ranked.filter(item => {
+    if (!item.url || seen.has(item.url)) return false
+    seen.add(item.url)
+    return true
   })
-
-  const best = new Map<string, Suggestion>()
-  for (const i of matched) {
-    const seen = best.get(i.url)
-    if (!seen || score(i, q) > score(seen, q)) best.set(i.url, i)
-  }
-
-  return [...best.values()].sort((a, b) => score(b, q) - score(a, q))
 }

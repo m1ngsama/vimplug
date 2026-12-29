@@ -87,3 +87,20 @@ test('an empty query keeps everything, most useful first', () => {
 test('entries without a url are dropped rather than offered', () => {
   assert.deepEqual(rankSuggestions([s({ title: 'x', url: '' })], 'x'), [])
 })
+
+test('an abbreviated tab title and a URL term must both match', () => {
+  const tabs = [
+    s({ kind: 'tab', title: 'Vimplug releases', url: 'https://github.test/', tabId: 1 }),
+    s({ kind: 'tab', title: 'Vimplug releases', url: 'https://elsewhere.test/', tabId: 2 }),
+    s({ kind: 'tab', title: 'Vim tips', url: 'https://github.test/tips', tabId: 3 }),
+  ]
+  assert.deepEqual(rankSuggestions(tabs, 'github vmplg'), [tabs[0]])
+})
+
+test('an open tab with a word match outranks an earlier tab with a substring', () => {
+  const tabs = [
+    s({ kind: 'tab', title: 'My notebook', url: 'https://notes.test/1' }),
+    s({ kind: 'tab', title: 'My book', url: 'https://notes.test/2' }),
+  ]
+  assert.deepEqual(rankSuggestions(tabs, 'book'), [tabs[1], tabs[0]])
+})
