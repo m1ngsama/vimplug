@@ -112,7 +112,16 @@ export class Scroller {
       this.#held.set(keyId, { axis, dir, step })
     }
 
-    this.#run()
+    if (this.#frame !== null) {
+      // A rAF loop is already running. Cancel it, then call #step immediately so
+      // this new delta is painted now rather than waiting for the next callback.
+      // #step reschedules the loop, so there is always exactly one pending rAF.
+      cancelAnimationFrame(this.#frame)
+      this.#frame = null
+      this.#step(performance.now())
+    } else {
+      this.#run()
+    }
     return true
   }
 
