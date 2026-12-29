@@ -2,14 +2,14 @@
 
 <p align="center">
   <strong>Vim keys for Safari and Chrome</strong><br>
-  Follow links, find text and switch tabs without reaching for the mouse.
+  Press <kbd>f</kbd> to follow links, <kbd>/</kbd> to find text and <kbd>T</kbd> to search open tabs.
 </p>
 
 <p align="center">
-  <a href="#safari">Safari</a> ·
-  <a href="#chrome-or-edge">Chrome &amp; Edge</a> ·
+  <a href="#install"><strong>Install</strong></a> ·
   <a href="#keys">Keys</a> ·
-  <a href="#configuration">Settings</a>
+  <a href="#configuration">Settings</a> ·
+  <a href="https://github.com/m1ngsama/vimplug/releases/latest">Latest release</a>
 </p>
 
 <p align="center">
@@ -18,7 +18,11 @@
 
 ## Install
 
-Download a build from the [latest release](https://github.com/m1ngsama/vimplug/releases/latest).
+| Setup | Download |
+| --- | --- |
+| [Safari](#safari) | [Mac app (.zip)](https://github.com/m1ngsama/vimplug/releases/latest/download/vimplug-safari.zip) |
+| [Chrome or Edge](#chrome-or-edge) | [Extension (.zip)](https://github.com/m1ngsama/vimplug/releases/latest/download/vimplug-chrome.zip) |
+
 Updates are manual. See the [changelog](CHANGELOG.md) for what's new.
 
 ### Safari
@@ -26,23 +30,21 @@ Updates are manual. See the [changelog](CHANGELOG.md) for what's new.
 Requires Safari 16.4 or later on macOS 13.3 or later. The release app is signed
 ad hoc and has not been notarized by Apple.
 
-1. Download [vimplug-safari.zip](https://github.com/m1ngsama/vimplug/releases/latest/download/vimplug-safari.zip).
-   Unzip it, move **vimplug.app** to Applications and open it once.
+Safari resets **Allow Unsigned Extensions** when it quits. Turn it back on
+after each restart, or [sign a local build with Xcode](docs/SAFARI.md#installing).
+
+1. Unzip `vimplug-safari.zip`, move **vimplug.app** to Applications and open it once.
    If macOS blocks the app, review [Apple’s guidance](https://support.apple.com/en-us/102445)
    before deciding whether to open it.
 2. In Safari, go to **Settings → Advanced** and turn on **Show features for web developers**.
    Under **Developer**, turn on **Allow Unsigned Extensions**. In older Safari versions,
    look in the **Develop** menu.
 3. In **Settings → Extensions**, enable **vimplug** and grant access to the sites
-   where you want to use it. Reload an open page to try it.
-
-**Safari resets Allow Unsigned Extensions when it quits.** Turn it back on after
-each restart, or [sign a local build with Xcode](docs/SAFARI.md#installing).
+   where you want to use it.
 
 ### Chrome or Edge
 
-1. Download [vimplug-chrome.zip](https://github.com/m1ngsama/vimplug/releases/latest/download/vimplug-chrome.zip)
-   and unzip it into a folder you plan to keep.
+1. Unzip `vimplug-chrome.zip` into a folder you plan to keep.
 2. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
 3. Click **Load unpacked** and select the folder containing `manifest.json`.
 
@@ -52,8 +54,13 @@ can give the extension a new ID and leave your settings behind.
 
 ## Keys
 
-On a web page, press <kbd>f</kbd>. Type the letters beside a link to follow it.
-Use <kbd>F</kbd> to open it in a new tab. Press <kbd>Esc</kbd> to cancel.
+Open or reload a web page, click outside any text field and press <kbd>?</kbd>
+to see the shortcuts for that site. Press <kbd>Esc</kbd> to close the list.
+If nothing happens, check site access and look for an `off` badge on the
+[toolbar button](#configuration).
+
+Press <kbd>f</kbd> and type the letters beside a link to follow it.
+Start with <kbd>F</kbd> to open it in a new tab. Press <kbd>Esc</kbd> to cancel.
 
 | Keys | What they do |
 | --- | --- |
@@ -64,12 +71,13 @@ Use <kbd>F</kbd> to open it in a new tab. Press <kbd>Esc</kbd> to cancel.
 | `x` `X` | Close the tab or reopen the last one you closed. |
 | `gi` | Focus the first text field. Use `2gi` for the second. |
 | `yy` `ym` | Copy the page URL or a Markdown link. |
-| `?` | Show the shortcuts active on this site. |
 
-[Full key reference](docs/KEYS.md) · [Safari differences](docs/SAFARI.md#manifest-fields-safari-rejects)
+Pause after `g` or `y` to see which keys can follow. See the
+[full key reference](docs/KEYS.md) for more shortcuts.
 
-Pause after `g` or `y` to see which keys can follow. In Safari, press `T` and
-type `:closed github` to find a recently closed GitHub tab.
+**In Safari**, vimplug can search open tabs but cannot search bookmarks or
+browsing history. `X` reopens a URL from the current session. Press `T` and
+type `:closed github` to [find a recently closed GitHub tab](docs/KEYS.md#tabs).
 
 ## Configuration
 
