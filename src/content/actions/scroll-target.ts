@@ -56,6 +56,13 @@ function metricsOf(el: Element): ScrollMetrics {
   }
 }
 
+export function isScrollArea(el: Element): boolean {
+  if (el === el.ownerDocument.body || el === el.ownerDocument.documentElement) return false
+  if (el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1) return false
+  const metrics = metricsOf(el)
+  return canScroll(metrics, 'y') || canScroll(metrics, 'x')
+}
+
 function boxOfElement(el: Element): ScrollBox {
   return {
     get height() {

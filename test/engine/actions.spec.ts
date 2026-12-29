@@ -243,6 +243,18 @@ test.describe('find from the selection', () => {
     await expect.poll(() => selectedIn(page)).toBe('one')
   })
 
+  test('* starts at the selection even when a shadow root has an earlier match', async ({ page }) => {
+    await loadEngine(page, `${base}/twice`)
+    await page.evaluate(() => {
+      const host = document.createElement('div')
+      host.attachShadow({ mode: 'open' }).textContent = 'marker'
+      document.body.prepend(host)
+    })
+    await selectFirstMarker(page)
+    await page.keyboard.press('Shift+8')
+    await expect.poll(() => selectedIn(page)).toBe('two')
+  })
+
   test('# jumps to the previous occurrence', async ({ page }) => {
     await loadEngine(page, `${base}/twice`)
     await selectFirstMarker(page)
@@ -437,6 +449,17 @@ test.describe('find remembers and reaches further', () => {
     await loadEngine(page, `${base}/shadow`)
     await page.evaluate(() => {
       document.getElementById('h')!.attachShadow({ mode: 'open' }).innerHTML = '<p>zebraword</p>'
+    })
+    await find(page, 'zebra')
+    await expect
+      .poll(() => page.evaluate(() => (CSS as any).highlights.get('vimplug-find')?.size ?? 0))
+      .toBe(1)
+  })
+
+  test('find highlights a text node directly under a shadow root', async ({ page }) => {
+    await loadEngine(page, `${base}/shadow`)
+    await page.evaluate(() => {
+      document.getElementById('h')!.attachShadow({ mode: 'open' }).textContent = 'zebraword'
     })
     await find(page, 'zebra')
     await expect
