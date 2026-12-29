@@ -152,35 +152,38 @@ export class Scroller {
   #run(): void {
     if (this.#frame !== null) return
     this.#anchor()
-    this.#last = performance.now()
-    const step = (now: number) => {
-      const dt = this.#tick(now - this.#last)
-      this.#last = now
-      const o = this.#opts()
+    // Pretend one frame has already elapsed so the first #step call moves pixels
+    // immediately, instead of waiting for the next rAF callback (~16ms at 60Hz).
+    this.#last = performance.now() - 1000 / 60
+    this.#step(performance.now())
+  }
 
-      for (const key of ['x', 'y'] as const) {
-        this.#axes[key] = advance(this.#axes[key], dt, o)
-      }
-      const done = settled(this.#axes.x) && settled(this.#axes.y)
+  #step(now: number): void {
+    const dt = this.#tick(now - this.#last)
+    this.#last = now
+    const o = this.#opts()
 
-      // Positions are absolute: Safari floors each scroll to a zoomed pixel, and relative steps would drop that remainder every frame.
-      const next = { x: 0, y: 0 }
-      for (const key of ['x', 'y'] as const) {
-        const at = key === 'x' ? this.#box.scrollX : this.#box.scrollY
-        this.#origin[key] += at - this.#seen[key]
-        const axis = this.#axes[key]
-        next[key] = this.#origin[key] + (done ? axis.target : axis.current)
-      }
-      this.#box.to(next.x, next.y)
-      this.#seen = { x: this.#box.scrollX, y: this.#box.scrollY }
-
-      if (done) {
-        this.#frame = null
-        this.#axes = { x: idle(), y: idle() }
-        return
-      }
-      this.#frame = requestAnimationFrame(step)
+    for (const key of ['x', 'y'] as const) {
+      this.#axes[key] = advance(this.#axes[key], dt, o)
     }
-    this.#frame = requestAnimationFrame(step)
+    const done = settled(this.#axes.x) && settled(this.#axes.y)
+
+    // Positions are absolute: Safari floors each scroll to a zoomed pixel, and relative steps would drop that remainder every frame.
+    const next = { x: 0, y: 0 }
+    for (const key of ['x', 'y'] as const) {
+      const at = key === 'x' ? this.#box.scrollX : this.#box.scrollY
+      this.#origin[key] += at - this.#seen[key]
+      const axis = this.#axes[key]
+      next[key] = this.#origin[key] + (done ? axis.target : axis.current)
+    }
+    this.#box.to(next.x, next.y)
+    this.#seen = { x: this.#box.scrollX, y: this.#box.scrollY }
+
+    if (done) {
+      this.#frame = null
+      this.#axes = { x: idle(), y: idle() }
+      return
+    }
+    this.#frame = requestAnimationFrame(t => this.#step(t))
   }
 }
