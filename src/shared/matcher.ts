@@ -12,7 +12,7 @@ type MatchResult =
   | { kind: 'match'; action: string }
 
 interface Node {
-  action?: string
+  binding?: Binding
   children: Map<string, Node>
 }
 
@@ -34,13 +34,25 @@ export class Matcher {
         }
         node = next
       }
-      node.action = b.action
+      node.binding = b
     }
     this.#cursor = this.#root
   }
 
   get pending(): boolean {
     return this.#cursor !== this.#root
+  }
+
+  /** Return the reachable bindings under the pending prefix, shortest first. */
+  continuations(): Binding[] {
+    if (!this.pending) return []
+    const leaves: Binding[] = []
+    const queue = [...this.#cursor.children.values()]
+    for (const node of queue) {
+      if (node.children.size) queue.push(...node.children.values())
+      else if (node.binding) leaves.push(node.binding)
+    }
+    return leaves
   }
 
   reset(): void {
@@ -58,6 +70,6 @@ export class Matcher {
       return { kind: 'pending' }
     }
     this.reset()
-    return next.action === undefined ? { kind: 'none' } : { kind: 'match', action: next.action }
+    return next.binding ? { kind: 'match', action: next.binding.action } : { kind: 'none' }
   }
 }

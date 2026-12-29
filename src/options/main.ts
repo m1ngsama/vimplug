@@ -3,7 +3,8 @@ import { ACTIONS, type ActionGroup } from '../shared/actions.ts'
 import { readDsl, writeDsl } from '../shared/storage.ts'
 import { resolveForHost, disabledHosts, DEFAULT_DSL, OPTION_SCHEMA } from '../shared/config.ts'
 import { parse } from '../shared/dsl/parse.ts'
-import { toNotation } from '../shared/keys.ts'
+import { parseKeys, toNotation } from '../shared/keys.ts'
+import { Matcher, type Binding } from '../shared/matcher.ts'
 import { fromEvent } from '../content/event-keys.ts'
 import { rebind, unbind, setOption, toggleSite } from '../shared/dsl/edits.ts'
 import { labelFor } from './labels.ts'
@@ -15,7 +16,7 @@ const GROUPS: ActionGroup[] = ['Scroll', 'Navigation', 'Tabs', 'Open', 'Media', 
 
 let src = ''
 let view: 'keys' | 'text' = 'keys'
-let capturing: string | null = null
+let capturing: { action: string; warning?: string } | null = null
 
 const app = document.body
 const el = <K extends keyof HTMLElementTagNameMap>(
@@ -37,22 +38,36 @@ async function save(next: string): Promise<void> {
   setTimeout(() => (statusNode.textContent = ''), 1400)
 }
 
-function bindingsByAction(): Map<string, string[]> {
-  const out = new Map<string, string[]>()
-  for (const b of resolveForHost(src, 'example.com').bindings.normal) {
-    if (b.notation) out.set(b.action, [...(out.get(b.action) ?? []), b.notation])
+function conflict(matcher: Matcher, binding: Binding): string | undefined {
+  let result
+  for (const key of binding.keys) result = matcher.step(key)
+  if (result?.kind === 'pending') {
+    const longer = matcher.continuations()[0]!
+    matcher.reset()
+    return `${binding.notation} starts ${longer.notation} and cannot run on its own.`
   }
-  return out
+  if (result?.kind === 'match' && result.action !== binding.action) {
+    const owner = ACTIONS.find(a => a.id === result.action)!
+    return `${binding.notation} already runs “${owner.description}”.`
+  }
+}
+
+function inspectBindings(text: string, host: string) {
+  const { bindings, options, disabled } = resolveForHost(text, host)
+  const bound = new Map<string, string>()
+  const warnings = new Map<string, string>()
+  if (disabled) return { bound, warnings, options }
+  const matcher = new Matcher(bindings.normal, options.keyMatching)
+  for (const b of bindings.normal) {
+    if (b.notation) bound.set(b.action, b.notation)
+    const warning = conflict(matcher, b)
+    if (warning) warnings.set(b.action, warning)
+  }
+  return { bound, warnings, options }
 }
 
 function keysView(): HTMLElement {
-  const bound = bindingsByAction()
-
-  const owners = new Map<string, string[]>()
-  for (const [action, notations] of bound) {
-    for (const n of notations) owners.set(n, [...(owners.get(n) ?? []), action])
-  }
-
+  const { bound, warnings, options: opts } = inspectBindings(src, '')
   const main = el('main')
   main.append(
     el('p', { className: 'note' }, [
@@ -64,17 +79,18 @@ function keysView(): HTMLElement {
   for (const group of GROUPS) {
     main.append(el('h2', { textContent: group }))
     for (const action of ACTIONS.filter(a => a.group === group)) {
-      const notation = bound.get(action.id)?.[0]
-      const conflict = notation && (owners.get(notation)?.length ?? 0) > 1
+      const notation = bound.get(action.id)
+      const editing = capturing?.action === action.id
+      const warning = editing ? capturing?.warning : warnings.get(action.id)
 
       const cap = el('button', {
         className: 'cap',
-        textContent: capturing === action.id ? 'Press a key' : (notation ?? 'Not bound'),
+        textContent: editing ? 'Press a key' : (notation ?? 'Not bound'),
       })
-      if (capturing === action.id) cap.dataset.capturing = ''
+      if (editing) cap.dataset.capturing = ''
       if (!notation) cap.dataset.unbound = ''
       cap.addEventListener('click', () => {
-        capturing = capturing === action.id ? null : action.id
+        capturing = editing ? null : { action: action.id }
         render()
       })
 
@@ -83,8 +99,8 @@ function keysView(): HTMLElement {
 
       const label = el('span', {}, [
         action.description,
-        ...(conflict
-          ? [el('span', { className: 'conflict', textContent: `  also bound to another action` })]
+        ...(warning
+          ? [el('span', { className: 'conflict', textContent: warning, role: 'alert' })]
           : []),
       ])
 
@@ -102,7 +118,6 @@ function keysView(): HTMLElement {
   )
 
   main.append(el('h2', { textContent: 'Settings' }))
-  const opts = resolveForHost(src, 'example.com').options
   for (const def of OPTION_SCHEMA) {
     const current = String(opts[def.key])
     let field: HTMLElement
@@ -186,17 +201,40 @@ function keysView(): HTMLElement {
 function textView(): HTMLElement {
   const area = el('textarea', { value: src, spellcheck: false })
   const errors = el('ul', { className: 'errors' })
+  const warnings = el('div')
+  let parsed = parse(src)
+  let inspected: string | undefined
+
+  const checkSite = () => {
+    const at = area.selectionStart
+    const site = parsed.stmts.find(s => s.kind === 'site' && s.span.start <= at && at < s.span.end)
+    const host = site?.kind === 'site' ? site.pattern : ''
+    if (host === inspected) return
+    inspected = host
+    const messages = inspectBindings(area.value, host).warnings
+    warnings.replaceChildren(...Array.from(messages.values(), message =>
+      el('p', { className: 'conflict', textContent: `${host || 'Global'} — ${message}` }),
+    ))
+  }
 
   const check = () => {
-    const found = parse(area.value).errors
     errors.replaceChildren(
-      ...found.map(e =>
+      ...parsed.errors.map(e =>
         el('li', {}, [el('b', { textContent: `line ${e.line}` }), e.message]),
       ),
     )
+    inspected = undefined
+    checkSite()
   }
 
-  area.addEventListener('input', check)
+  area.addEventListener('selectionchange', checkSite)
+  // Safari before 18 only dispatches selectionchange on the document.
+  area.addEventListener('click', checkSite)
+  area.addEventListener('keyup', checkSite)
+  area.addEventListener('input', () => {
+    parsed = parse(area.value)
+    check()
+  })
   area.addEventListener('blur', () => void save(area.value))
 
   const reset = el('button', { className: 'reset', textContent: 'Restore defaults' })
@@ -221,10 +259,12 @@ function textView(): HTMLElement {
   const main = el('main', {}, [
     el('p', { className: 'note' }, [
       'This text is the configuration. The Keys view edits it in place, so your comments ' +
-        'and layout survive. Changes save when you click away.',
+        'and layout survive. Place the cursor in a site block to check its key conflicts. ' +
+        'Changes save when you click away.',
     ]),
     area,
     errors,
+    warnings,
     el('h2', { textContent: 'Move it between machines' }),
     el('div', { className: 'sites' }, [download, upload, picker]),
     el('h2', { textContent: 'Start over' }),
@@ -253,7 +293,7 @@ function preview(): HTMLElement {
 function render(): void {
   applyTheme(
     document.documentElement,
-    resolveTheme(resolveForHost(src, 'example.com').options, prefersDark()),
+    resolveTheme(resolveForHost(src, '').options, prefersDark()),
   )
   statusNode = statusNode ?? el('span', { className: 'status' })
 
@@ -285,17 +325,25 @@ window.addEventListener(
     e.preventDefault()
     e.stopPropagation()
 
-    const action = capturing
-    capturing = null
     if (e.key === 'Escape') {
+      capturing = null
       render()
       return
     }
-    if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) {
-      capturing = action
+    if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
+    const { action } = capturing
+    const notation = toNotation(fromEvent(e))
+    const keys = parseKeys(notation)
+    const remaining = resolveForHost(unbind(src, action), '')
+    const matcher = new Matcher(remaining.bindings.normal, remaining.options.keyMatching)
+    const warning = keys ? conflict(matcher, { action, keys, notation }) : 'Unsupported key.'
+    if (warning) {
+      capturing.warning = `${warning} Press another key or Escape to cancel.`
+      render()
       return
     }
-    void save(rebind(src, action, toNotation(fromEvent(e)))).then(render)
+    capturing = null
+    void save(rebind(src, action, notation)).then(render)
   },
   true,
 )

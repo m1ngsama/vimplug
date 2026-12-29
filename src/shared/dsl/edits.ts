@@ -1,3 +1,4 @@
+import { resolveForHost } from '../config.ts'
 import { parse, type Stmt } from './parse.ts'
 import { replaceStmt, removeStmt, appendStmt } from './edit.ts'
 
@@ -6,9 +7,9 @@ function topLevel(src: string): Stmt[] {
 }
 
 function findMap(src: string, action: string): Stmt | undefined {
-  return topLevel(src)
-    .filter(s => s.kind === 'map' && s.action === action)
-    .at(-1)
+  const binding = resolveForHost(src, '').bindings.normal.findLast(b => b.action === action)
+  if (!binding) return undefined
+  return topLevel(src).findLast(s => s.kind === 'map' && s.keys === binding.notation)
 }
 
 export function rebind(src: string, action: string, notation: string): string {

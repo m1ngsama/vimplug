@@ -55,3 +55,25 @@ test('shift distinguishes bindings on the same physical key', () => {
   assert.deepEqual(m.step(k('f')), { kind: 'match', action: 'hint' })
   assert.deepEqual(m.step(k('F')), { kind: 'match', action: 'hintNewTab' })
 })
+
+test('a pending sequence offers only reachable actions under its prefix', () => {
+  const top = bind('gg', 'scrollToTop')
+  const field = bind('gii', 'focusInput')
+  const m = new Matcher([bind('gi', 'goBack'), field, bind('j', 'scrollDown'), top], 'physical')
+  assert.deepEqual(m.continuations(), [])
+  m.step(k('g'))
+  assert.deepEqual(m.continuations(), [top, field])
+  m.step(k('i'))
+  assert.deepEqual(m.continuations(), [field])
+  assert.deepEqual(m.step(k('i')), { kind: 'match', action: 'focusInput' })
+  assert.deepEqual(m.continuations(), [])
+})
+
+test('the last binding for the same physical keys wins in the suggestions too', () => {
+  const next = bind('g<S-t>', 'nextTab')
+  const m = new Matcher([bind('gT', 'prevTab'), next], 'physical')
+  m.step(k('g'))
+  assert.deepEqual(m.continuations(), [next])
+  m.reset()
+  assert.deepEqual(m.continuations(), [])
+})

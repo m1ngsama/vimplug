@@ -42,6 +42,22 @@ test('unbind on an unbound action changes nothing', () => {
   assert.equal(unbind(SRC, 'scrollLeft'), SRC)
 })
 
+test('unbind removes the active shortcut and preserves a later unmapped shortcut', () => {
+  const src = 'map J prevTab\nmap gT prevTab\nunmap gT'
+  assert.equal(unbind(src, 'prevTab'), 'map gT prevTab\nunmap gT')
+})
+
+test('rebind follows the resolved order when a shortcut appears twice', () => {
+  const src = 'map J prevTab\nmap gT prevTab\n# keep both\nmap J prevTab\nmap q unknown'
+  assert.equal(rebind(src, 'prevTab', 'a'), src.replace('map gT prevTab', 'map a prevTab'))
+})
+
+test('edits preserve a shortcut that another action has taken over', () => {
+  const src = 'map gT prevTab\nmap gT nextTab\n'
+  assert.equal(unbind(src, 'prevTab'), src)
+  assert.equal(rebind(src, 'prevTab', 'a'), `${src}map a prevTab\n`)
+})
+
 test('setOption appends a new option', () => {
   const out = setOption(SRC, 'hintChars', 'qwer')
   assert.ok(out.includes('set hintChars = "qwer"'))

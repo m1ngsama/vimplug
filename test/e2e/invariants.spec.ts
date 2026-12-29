@@ -537,6 +537,23 @@ test('the options page lists a keycap for every action', async () => {
   await page.close()
 })
 
+test('Keys shows the binding that rebind and Clear edit', async () => {
+  await setDsl(DEFAULT_DSL)
+  const page = await openOptions()
+  const row = page.locator('.row', { hasText: /Previous tab/ })
+  const key = row.locator('.cap')
+  await expect(key).toHaveText('gT')
+  await key.click()
+  await page.keyboard.press('a')
+  await expect(key).toHaveText('a')
+  await row.locator('.clear').click()
+  await expect(key).toHaveText('J')
+  await page.locator('.tabs button', { hasText: 'Text' }).click()
+  await expect(page.locator('textarea')).toHaveValue(DEFAULT_DSL.replace('map gT prevTab\n', ''))
+  await page.close()
+  await setDsl(DEFAULT_DSL)
+})
+
 test('rebinding through the GUI preserves comments and unsupported configuration', async () => {
   const src = [
     '# a comment I wrote',
@@ -566,6 +583,74 @@ test('rebinding through the GUI preserves comments and unsupported configuration
 
   await page.locator('.tabs button', { hasText: 'Text' }).click()
   await expect(page.locator('textarea')).toHaveValue(src.replace('map j scrollDown', 'map D scrollDown'))
+  await page.close()
+  await setDsl(DEFAULT_DSL)
+})
+
+test('a conflicting rebind names the current action and leaves the original map intact', async () => {
+  const src = 'map j scrollDown\nmap k scrollUp'
+  await setDsl(src)
+  const page = await openOptions()
+  const row = page.locator('.row', { hasText: 'Scroll down' })
+  await row.locator('.cap').click()
+  await page.keyboard.press('k')
+  await expect(row.locator('.conflict')).toContainText('Scroll up')
+  await page.keyboard.press('Escape')
+  await expect(row.locator('.cap')).toHaveText('j')
+  await page.locator('.tabs button', { hasText: 'Text' }).click()
+  await expect(page.locator('textarea')).toHaveValue(src)
+  await page.close()
+  await setDsl(DEFAULT_DSL)
+})
+
+test('a shorter binding hidden by a sequence is flagged until a free key replaces it', async () => {
+  await setDsl('map j scrollDown\nmap gg scrollToTop\nmap g scrollDown')
+  const page = await openOptions()
+  const row = page.locator('.row', { hasText: 'Scroll down' })
+  await expect(row.locator('.conflict')).toContainText('gg')
+  await row.locator('.cap').click()
+  await page.keyboard.press('g')
+  await expect(row.locator('.conflict')).toContainText('gg')
+  await page.keyboard.press('q')
+  await expect(row.locator('.conflict')).toHaveCount(0)
+  await page.locator('.tabs button', { hasText: 'Text' }).click()
+  await expect(page.locator('textarea')).toHaveValue('map j scrollDown\nmap gg scrollToTop\nmap q scrollDown')
+  await page.close()
+  await setDsl(DEFAULT_DSL)
+})
+
+test('the text editor checks inherited prefix conflicts in the active site block', async () => {
+  const src = [
+    'map gg scrollToTop',
+    'site *.example.org {',
+    '  map g scrollDown',
+    '}',
+    'site ok.example.org {',
+    '  unmap gg',
+    '}',
+    'site off.example.org {',
+    '  disable',
+    '}',
+  ].join('\n')
+  await setDsl(src)
+  const page = await openOptions()
+  await page.locator('.tabs button', { hasText: 'Text' }).click()
+  const area = page.locator('textarea')
+  const moveTo = (text: string) => area.evaluate((node, offset) => {
+    const field = node as HTMLTextAreaElement
+    field.focus()
+    field.setSelectionRange(offset, offset)
+  }, src.indexOf(text))
+  await moveTo('scrollDown')
+  await expect(page.locator('.conflict')).toContainText('*.example.org')
+  await expect(page.locator('.conflict')).toContainText('gg')
+  await moveTo('unmap')
+  await expect(page.locator('.conflict')).toHaveCount(0)
+  await moveTo('scrollDown')
+  await expect(page.locator('.conflict')).toHaveCount(1)
+  await moveTo('disable')
+  await expect(page.locator('.conflict')).toHaveCount(0)
+  await expect(area).toHaveValue(src)
   await page.close()
   await setDsl(DEFAULT_DSL)
 })
