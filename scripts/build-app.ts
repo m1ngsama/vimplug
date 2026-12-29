@@ -44,4 +44,6 @@ try {
       execFileSync(LSREGISTER, ['-u', resolve(app)], { stdio: 'ignore' })
     } catch {}
   }
+  // Remove Xcode derived data; it isn't needed after the app is copied to dist/.
+  rmSync('dist/xcode', { force: true, recursive: true })
 }
