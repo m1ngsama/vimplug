@@ -40,13 +40,27 @@ const HINT_FOR: Record<string, HintKind | undefined> = {
   hintHover: { hover: true },
 }
 
-export function openTarget(url: string, newTab: boolean, background = false): void {
+export function requestTab(message: unknown, failed: () => void): void {
+  void chrome.runtime.sendMessage(message).then(
+    reply => {
+      if ((reply as { ok?: boolean } | null)?.ok === false) failed()
+    },
+    failed,
+  )
+}
+
+export function openTarget(
+  url: string,
+  newTab: boolean,
+  background = false,
+  notify?: (text: string) => void,
+): void {
   if (!newTab) {
     location.href = url
     return
   }
   const msg = background ? { type: 'openUrl', url, active: false } : { type: 'openUrl', url }
-  void chrome.runtime.sendMessage(msg).catch(() => {})
+  requestTab(msg, () => notify?.('Could not open a new tab'))
 }
 
 // Return false when nothing ran: a true swallows the key and can strand the engine in a mode.
@@ -68,13 +82,8 @@ export function runAction(id: string, ctx: ActionContext, count = 1): boolean {
   const { opts } = ctx
 
   if (SCOPE.get(id) === 'background') {
-    void chrome.runtime.sendMessage({ type: 'runAction', id, count }).then(
-      res => {
-        if ((res as { ok?: boolean } | null)?.ok === false)
-          ctx.notify('Not available in this browser')
-      },
-      () => {},
-    )
+    const failure = id === 'restoreTab' ? 'Could not reopen this tab' : 'Not available in this browser'
+    requestTab({ type: 'runAction', id, count }, () => ctx.notify(failure))
     return true
   }
 
@@ -89,7 +98,9 @@ export function runAction(id: string, ctx: ActionContext, count = 1): boolean {
 
   const copied = copyNotice(id)
   if (copied || id === 'openClipboard' || id === 'openClipboardNewTab') {
-    const done = runClipboard(id, opts.searchEngine, openTarget)
+    const done = runClipboard(id, opts.searchEngine, (url, newTab) =>
+      openTarget(url, newTab, false, ctx.notify),
+    )
     if (copied) done.then(() => ctx.notify(copied), () => ctx.notify('Copy failed'))
     else void done.catch(() => {})
     return true
@@ -99,6 +110,10 @@ export function runAction(id: string, ctx: ActionContext, count = 1): boolean {
   if (hint) return ctx.startHint(hint)
 
   const overlay = OVERLAY_FOR[id]
+  if (overlay?.[0] === 'bookmarks' && __TARGET__ === 'safari') {
+    ctx.notify('Safari does not provide access to bookmarks')
+    return true
+  }
   if (overlay) return ctx.startOverlay(...overlay)
 
   if (id === 'find') return ctx.find('open')

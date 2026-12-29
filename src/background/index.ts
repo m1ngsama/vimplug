@@ -1,7 +1,19 @@
 import { readDsl, writeDsl } from '../shared/storage.ts'
 import { registrationFor, isDisabled, hostOf, REGISTRATION_ID } from './injection.ts'
-import { runTabAction } from './tabs.ts'
-import { byRecency, noteActive, noteOpen, noteClosed, updateTabLog } from './tab-log.ts'
+import { activateTab, runTabAction, visibleTabs } from './tabs.ts'
+import {
+  byRecency,
+  closedTabs,
+  noteActive,
+  noteCreated,
+  noteDetached,
+  noteAttached,
+  noteOpen,
+  noteMoved,
+  noteClosed,
+  reopenClosedTab,
+  updateTabLog,
+} from './tab-log.ts'
 import { rankSuggestions, type Suggestion } from './omnibar.ts'
 import { disabledHosts } from '../shared/config.ts'
 import { toggleSite } from '../shared/dsl/edits.ts'
@@ -42,21 +54,19 @@ interface Position {
   y: number
 }
 
-const pendingScroll = new Map<string, Position>()
+const pendingScroll = new Map<number, { url: string; at: Position }>()
 
-const scrollTab = (id: number, { x, y }: Position): Promise<unknown> =>
-  chrome.tabs.sendMessage(id, { type: 'scrollTo', x, y }, { frameId: 0 }).catch(() => {})
-
-async function gotoMark(url: string, at: Position): Promise<void> {
-  const open = (await chrome.tabs.query({})).find(t => t.url === url)
+async function gotoMark(from: chrome.tabs.Tab, url: string, at: Position): Promise<boolean> {
+  const open = (await visibleTabs(from)).find(t => t.url === url)
   if (open?.id === undefined) {
-    pendingScroll.set(url, at)
-    await chrome.tabs.create({ url })
-    return
+    const created = await chrome.tabs.create({ url, windowId: from.windowId })
+    if (created?.id === undefined) return false
+    pendingScroll.set(created.id, { url, at })
+    return true
   }
-  await chrome.tabs.update(open.id, { active: true })
-  await chrome.windows.update?.(open.windowId, { focused: true })
-  await scrollTab(open.id, at)
+  if (!await activateTab(from, open)) return false
+  await chrome.tabs.sendMessage(open.id, { type: 'scrollTo', ...at }, { frameId: 0 })
+  return true
 }
 
 async function start(): Promise<void> {
@@ -75,7 +85,20 @@ chrome.tabs.onUpdated.addListener((_id, change, tab) => {
   if (change.url !== undefined || change.status === 'complete') track(tab)
   if (change.status === 'complete') void refreshBadge(tab)
 })
-chrome.tabs.onRemoved.addListener(id => void updateTabLog(s => noteClosed(s, id)))
+chrome.tabs.onRemoved.addListener(id => {
+  pendingScroll.delete(id)
+  void updateTabLog(s => noteClosed(s, id))
+})
+if (!chrome.sessions) {
+  chrome.tabs.onCreated.addListener(tab => void updateTabLog(s => noteCreated(s, tab)))
+  chrome.tabs.onMoved.addListener((id, move) => void updateTabLog(s => noteMoved(s, id, move)))
+  chrome.tabs.onDetached?.addListener((_id, { oldWindowId, oldPosition }) =>
+    void updateTabLog(s => noteDetached(s, oldWindowId, oldPosition)),
+  )
+  chrome.tabs.onAttached?.addListener((id, { newWindowId, newPosition }) =>
+    void updateTabLog(s => noteAttached(s, id, newWindowId, newPosition)),
+  )
+}
 
 chrome.runtime.onInstalled.addListener(() => {
   void chrome.action.setBadgeBackgroundColor({ color: '#8a6d1f' })
@@ -86,7 +109,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && 'dsl' in changes) void sync()
 })
 
-async function collect(query: string, bookmarksOnly: boolean): Promise<Suggestion[]> {
+async function collect(from: chrome.tabs.Tab, query: string, bookmarksOnly: boolean): Promise<Suggestion[]> {
   const marks = await (chrome.bookmarks?.search({ query }) ?? Promise.resolve([])).catch(() => [])
   const fromMarks: Suggestion[] = marks.map(b => ({
     kind: 'bookmark',
@@ -96,8 +119,8 @@ async function collect(query: string, bookmarksOnly: boolean): Promise<Suggestio
   if (bookmarksOnly) return fromMarks
 
   const [tabs, hist] = await Promise.all([
-    chrome.tabs.query({}).catch(() => []),
-    (chrome.history?.search({ text: query, maxResults: 60 }) ?? Promise.resolve([])).catch(() => []),
+    visibleTabs(from).catch(() => []),
+    from.incognito ? [] : chrome.history?.search({ text: query, maxResults: 60 }).catch(() => []) ?? [],
   ])
 
   return [
@@ -125,55 +148,77 @@ function messageType(m: unknown): string | null {
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const type = messageType(msg)
+  const respond = (action: Promise<boolean>) => {
+    void action.then(ok => reply({ ok }), () => reply({ ok: false }))
+    return true
+  }
 
   if (type === 'suggest') {
+    if (!sender.tab) return false
     const query = String((msg as { query?: unknown }).query ?? '')
     const only = (msg as { only?: unknown }).only === 'bookmark'
-    void collect(query, only).then(rows => reply({ rows: rankSuggestions(rows, query).slice(0, 20) }))
+    void collect(sender.tab, query, only).then(rows => reply({ rows: rankSuggestions(rows, query).slice(0, 20) }))
     return true
   }
 
   if (type === 'listTabs') {
-    void (async () => {
-      const tabs = await chrome.tabs.query({})
-      const sorted = await updateTabLog(s => byRecency(tabs, s, sender.tab?.id))
-      reply({ tabs: sorted.map(t => ({ id: t.id, title: t.title ?? '', url: t.url ?? '' })) })
-    })()
+    const from = sender.tab
+    if (!from) return false
+    void visibleTabs(from).then(visible => {
+      return updateTabLog(s => ({
+        tabs: byRecency(visible, s, from.id).map(t => ({ id: t.id, title: t.title ?? '', url: t.url ?? '' })),
+        closed: __TARGET__ === 'safari' ? closedTabs(s, from.incognito) : [],
+      }))
+    }).then(reply, () => reply(null))
     return true
   }
 
-  if (type === 'activateTab') {
-    const id = Number((msg as { id?: unknown }).id)
-    if (Number.isFinite(id)) void chrome.tabs.update(id, { active: true })
-    reply({ ok: true })
-    return true
+  if (type === 'activateTab' || (__TARGET__ === 'safari' && type === 'reopenClosedTab')) {
+    const id = (msg as { id?: unknown }).id
+    if (!sender.tab || typeof id !== 'number' || !Number.isSafeInteger(id)) {
+      reply({ ok: false })
+      return true
+    }
+    const from = sender.tab
+    return respond(type === 'activateTab'
+      ? chrome.tabs.get(id).then(target => activateTab(from, target))
+      : reopenClosedTab(from, id))
   }
 
   if (type === 'openUrl') {
     const url = String((msg as { url?: unknown }).url ?? '')
     const active = (msg as { active?: unknown }).active !== false
-    if (url) void chrome.tabs.create({ url, windowId: sender.tab?.windowId, active })
-    reply({ ok: true })
-    return true
+    if (!url || !sender.tab) {
+      reply({ ok: false })
+      return true
+    }
+    return respond(chrome.tabs.create({ url, windowId: sender.tab.windowId, active }).then(Boolean))
   }
 
   if (type === 'runAction') {
     const id = String((msg as { id?: unknown }).id ?? '')
     const count = Number((msg as { count?: unknown }).count ?? 1) || 1
     const tab = sender.tab
-    if (tab)
-      void runTabAction(id, tab, count)
-        .catch(() => false)
-        .then(ok => reply({ ok }))
-    else reply({ ok: false })
+    return respond(tab ? runTabAction(id, tab, count) : Promise.resolve(false))
+  }
+
+  if (type === 'savePrivateMark' || type === 'getPrivateMark') {
+    const { key, position } = msg as { key?: unknown; position?: unknown }
+    if (!sender.tab?.incognito || typeof key !== 'string' || !key.startsWith('mark:')) return false
+    if (type === 'savePrivateMark') {
+      return respond(chrome.storage.session.set({ [key]: position }).then(() => true))
+    }
+    void chrome.storage.session.get(key).then(
+      data => reply({ position: data[key] }),
+      () => reply({ ok: false }),
+    )
     return true
   }
 
   if (type === 'gotoMark') {
     const m = msg as { url?: unknown; x?: unknown; y?: unknown }
-    if (typeof m.url === 'string') void gotoMark(m.url, { x: Number(m.x) || 0, y: Number(m.y) || 0 })
-    reply({ ok: true })
-    return true
+    if (!sender.tab || typeof m.url !== 'string') return false
+    return respond(gotoMark(sender.tab, m.url, { x: Number(m.x) || 0, y: Number(m.y) || 0 }))
   }
 
   if (type === 'focusTop') {
@@ -185,10 +230,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
 
   if (type === 'getDsl') {
-    const url = sender.frameId === 0 ? sender.url : undefined
-    const scroll = url === undefined ? undefined : pendingScroll.get(url)
-    if (url !== undefined) pendingScroll.delete(url)
-    void readDsl().then(dsl => reply({ dsl, scroll }))
+    const id = sender.frameId === 0 ? sender.tab?.id : undefined
+    const pending = id === undefined ? undefined : pendingScroll.get(id)
+    const scroll = pending && pending.url === sender.url ? pending.at : undefined
+    if (id !== undefined) pendingScroll.delete(id)
+    void readDsl().then(
+      dsl => reply({ dsl, scroll, incognito: sender.tab?.incognito !== false }),
+      () => reply(null),
+    )
     return true
   }
 

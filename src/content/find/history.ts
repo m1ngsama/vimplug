@@ -6,10 +6,13 @@ export function pushHistory(list: string[], query: string, max = 20): string[] {
 }
 
 let history: string[] = []
+let persist = false
 
 export const findHistory = (): string[] => history
 
-export async function loadFindHistory(): Promise<void> {
+export async function loadFindHistory(incognito = chrome.extension?.inIncognitoContext ?? false): Promise<void> {
+  persist = !incognito
+  if (incognito) return
   chrome.storage.onChanged.addListener((changes, area) => {
     const next = area === 'local' ? changes[KEY]?.newValue : undefined
     if (Array.isArray(next)) history = next
@@ -20,6 +23,5 @@ export async function loadFindHistory(): Promise<void> {
 
 export function rememberFind(query: string): void {
   history = pushHistory(history, query)
-  if (!chrome.extension?.inIncognitoContext)
-    void chrome.storage.local.set({ [KEY]: history }).catch(() => {})
+  if (persist) void chrome.storage.local.set({ [KEY]: history }).catch(() => {})
 }

@@ -21,15 +21,22 @@ import { shieldOurFocus } from './focus-shield.ts'
 
 interface Startup {
   dsl: string
+  incognito: boolean
   scroll?: { x: number; y: number }
 }
 
 async function loadStartup(): Promise<Startup> {
   const res = (await chrome.runtime.sendMessage({ type: 'getDsl' }).catch(() => null)) as {
     dsl?: unknown
+    incognito?: boolean
     scroll?: Startup['scroll']
   } | null
-  return { dsl: typeof res?.dsl === 'string' ? res.dsl : DEFAULT_DSL, scroll: res?.scroll }
+  return {
+    dsl: typeof res?.dsl === 'string' ? res.dsl : DEFAULT_DSL,
+    // A failed startup must not expose regular history or persist private data.
+    incognito: res == null || res.incognito === true || chrome.extension?.inIncognitoContext === true,
+    scroll: res?.scroll,
+  }
 }
 
 declare global {
@@ -53,7 +60,7 @@ const JUMPS = new Set([
 ])
 
 async function main(): Promise<void> {
-  const { dsl, scroll } = await loadStartup()
+  const { dsl, scroll, incognito } = await loadStartup()
   if (scroll) {
     const land = () => window.scrollTo(scroll.x, scroll.y)
     if (document.readyState === 'complete') land()
@@ -93,7 +100,7 @@ async function main(): Promise<void> {
   // Set before building: the input focuses synchronously, and focusin would re-sync the mode first.
   let overlayOpen = false
   const finder = createFind(theme)
-  void loadFindHistory()
+  void loadFindHistory(incognito)
   let awaitingMark: 'set' | 'jump' | null = null
   let passNext = false
 
@@ -126,7 +133,7 @@ async function main(): Promise<void> {
         keep,
         hover,
         theme,
-        open: openTarget,
+        open: (url, newTab, background) => openTarget(url, newTab, background, indicator.flash),
         notify: indicator.flash,
         onEnd: () => {
           if (modes.current === 'hint') modes.enter('normal')
@@ -207,6 +214,7 @@ async function main(): Promise<void> {
           if (found === 0 && origin) window.scrollTo(origin.x, origin.y)
           return found
         },
+        indicator.flash,
         newTab,
       )
       return true
@@ -254,7 +262,10 @@ async function main(): Promise<void> {
       awaitingMark = null
       const ch = e.shiftKey && e.key.length === 1 ? e.key.toUpperCase() : e.key
       if (isMarkChar(ch) || (kind === 'jump' && ch === '`')) {
-        void (kind === 'set' ? saveMark(ch) : jumpMark(ch))
+        const action = kind === 'set' ? saveMark(ch, incognito) : jumpMark(ch, incognito)
+        void action.catch(() => {
+          indicator.flash(kind === 'set' ? 'Could not save this mark' : 'Could not jump to this mark')
+        })
       }
       modes.enter('normal')
       return
@@ -277,7 +288,7 @@ async function main(): Promise<void> {
       } else if (e.key === 'p' || e.key === 'P') {
         e.preventDefault()
         const url = clipboardTarget(getSelection()?.toString() ?? '', site.options.searchEngine)
-        if (url) openTarget(url, e.shiftKey || e.key === 'P')
+        if (url) openTarget(url, e.shiftKey || e.key === 'P', false, indicator.flash)
         clearVisual()
         modes.enter('normal')
       } else if (!MODIFIER_KEYS.has(e.key)) {

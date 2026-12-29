@@ -3,11 +3,15 @@ import assert from 'node:assert/strict'
 import {
   CLOSED_LIMIT,
   byRecency,
+  closedTabs,
   emptyState,
   noteActive,
+  noteCreated,
   noteOpen,
+  noteMoved,
   noteClosed,
   previousTab,
+  reopenClosedTab,
   takeClosed,
 } from './tab-log.ts'
 
@@ -33,6 +37,28 @@ test('a closed tab comes back with its URL, position and window', () => {
   })
 })
 
+test('moving a tab shifts only the tabs it crosses in the same window', () => {
+  const s = emptyState()
+  const tabs = [0, 1, 2, 3].map(index => tab(index, 'https://a.test/', { index }))
+  for (const t of tabs) noteOpen(s, t)
+  noteOpen(s, tab(4, 'https://b.test/', { windowId: 2, index: 1 }))
+  const positions = () => Object.values(s.open).map(t => t.index)
+  noteMoved(s, 0, { windowId: 1, fromIndex: 0, toIndex: 2 })
+  assert.deepEqual(positions(), [2, 0, 1, 3, 1])
+  noteMoved(s, 0, { windowId: 1, fromIndex: 2, toIndex: 0 })
+  assert.deepEqual(positions(), [0, 1, 2, 3, 1])
+})
+
+test('a tab occupies its position even before it has a URL', () => {
+  const s = emptyState()
+  noteOpen(s, tab(1, 'https://a.test/'))
+  noteCreated(s, tab(2, ''))
+  assert.equal(s.open[1]?.index, 1)
+  noteClosed(s, 2)
+  assert.equal(s.open[1]?.index, 0)
+  assert.equal(takeClosed(s, false), undefined)
+})
+
 test('tabs come back most recently closed first, each only once', () => {
   const s = emptyState()
   noteOpen(s, tab(1, 'https://a.test/'))
@@ -50,6 +76,14 @@ test('a tab is restored to the last page it showed', () => {
   noteOpen(s, tab(1, 'https://a.test/next'))
   noteClosed(s, 1)
   assert.equal(takeClosed(s, false)?.url, 'https://a.test/next')
+})
+
+test('an update without a URL keeps the last page available for X', () => {
+  const s = emptyState()
+  noteCreated(s, tab(1, 'https://a.test/'))
+  noteOpen(s, tab(1, ''))
+  noteClosed(s, 1)
+  assert.equal(takeClosed(s, false)?.url, 'https://a.test/')
 })
 
 test('a tab that never had a URL leaves nothing to restore', () => {
@@ -111,4 +145,50 @@ test('tabs list most recently used first, the current one last', () => {
     byRecency(tabs, s, 3).map(t => t.id),
     [2, 1, 4, 3],
   )
+})
+
+test('closed URLs are listed newest first for the requesting browsing mode only', () => {
+  const s = emptyState()
+  noteOpen(s, tab(1, 'https://a.test/'))
+  noteOpen(s, tab(2, 'https://private.test/', { incognito: true }))
+  noteOpen(s, tab(3, 'https://b.test/'))
+  noteClosed(s, 1)
+  noteClosed(s, 2)
+  noteClosed(s, 3)
+  assert.deepEqual(closedTabs(s, false), [
+    { id: 3, url: 'https://b.test/' },
+    { id: 1, url: 'https://a.test/' },
+  ])
+  assert.deepEqual(closedTabs(s, true), [{ id: 2, url: 'https://private.test/' }])
+  assert.equal(takeClosed(s, false, 2), undefined)
+  assert.equal(takeClosed(s, true, 1), undefined)
+  assert.equal(takeClosed(s, false)?.url, 'https://b.test/')
+})
+
+test('a stale selection cannot reopen another tab with the same URL', () => {
+  const s = emptyState()
+  noteOpen(s, tab(1, 'https://same.test/', { windowId: 1 }))
+  noteOpen(s, tab(2, 'https://same.test/', { windowId: 2 }))
+  noteClosed(s, 1)
+  const selected = closedTabs(s, false)[0]!
+  noteClosed(s, 2)
+  assert.equal(takeClosed(s, false, selected.id)?.windowId, 1)
+  assert.equal(takeClosed(s, false, selected.id), undefined)
+  assert.equal(takeClosed(s, false)?.windowId, 2)
+})
+
+test('a failed restore leaves the closed tab available for another attempt', async t => {
+  const s = emptyState()
+  noteOpen(s, tab(8, 'https://retry.test/'))
+  noteClosed(s, 8)
+  let stored = { tabLog: s }
+  const session = {
+    get: async () => structuredClone(stored),
+    set: async (items: typeof stored) => { stored = structuredClone(items) },
+  }
+  const create = async () => { throw new Error('Window unavailable') }
+  Object.assign(globalThis, { chrome: { storage: { session }, tabs: { create } } })
+  t.after(() => { Reflect.deleteProperty(globalThis, 'chrome') })
+  await assert.rejects(reopenClosedTab(tab(9, 'https://open.test/')), /Window unavailable/)
+  assert.equal(takeClosed(stored.tabLog, false)?.url, 'https://retry.test/')
 })

@@ -43,16 +43,29 @@ declare namespace chrome {
     function remove(tabIds: number | number[]): Promise<void>
     function duplicate(tabId: number): Promise<Tab | undefined>
     function reload(tabId: number, props?: { bypassCache?: boolean }): Promise<void>
-    function move(tabId: number, props: { index: number }): Promise<Tab | Tab[]>
+    const move: ((tabId: number, props: { index: number; windowId?: number }) => Promise<Tab | Tab[]>) | undefined
     function get(tabId: number): Promise<Tab>
     function sendMessage(tabId: number, message: unknown, options?: { frameId?: number }): Promise<unknown>
-    const getZoom: ((tabId: number) => Promise<number>) | undefined
-    const setZoom: ((tabId: number, zoom: number) => Promise<void>) | undefined
+    const getZoom: ((this: typeof chrome.tabs, tabId: number) => Promise<number>) | undefined
+    const setZoom: ((this: typeof chrome.tabs, tabId: number, zoom: number) => Promise<void>) | undefined
     const onActivated: { addListener(cb: (info: { tabId: number }) => void): void }
+    const onCreated: { addListener(cb: (tab: Tab) => void): void }
     const onUpdated: {
       addListener(cb: (tabId: number, change: { status?: string; url?: string }, tab: Tab) => void): void
     }
     const onRemoved: { addListener(cb: (tabId: number) => void): void }
+    interface MoveInfo {
+      windowId: number
+      fromIndex: number
+      toIndex: number
+    }
+    const onMoved: { addListener(cb: (tabId: number, info: MoveInfo) => void): void }
+    const onDetached: {
+      addListener(cb: (tabId: number, info: { oldWindowId: number; oldPosition: number }) => void): void
+    } | undefined
+    const onAttached: {
+      addListener(cb: (tabId: number, info: { newWindowId: number; newPosition: number }) => void): void
+    } | undefined
   }
 
   const extension: { inIncognitoContext?: boolean } | undefined
@@ -86,7 +99,7 @@ declare namespace chrome {
   }
 
   namespace windows {
-    function create(props: { url?: string; tabId?: number }): Promise<unknown>
+    function create(props: { url?: string; tabId?: number; incognito?: boolean }): Promise<unknown>
     const update: ((windowId: number, props: { focused?: boolean }) => Promise<unknown>) | undefined
   }
 

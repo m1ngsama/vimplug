@@ -32,26 +32,39 @@ function jumpBack(): boolean {
 }
 
 const isGlobal = (ch: string): boolean => /^[A-Z]$/.test(ch)
-const globalKey = (ch: string): string => `mark:global:${ch}`
+const keyFor = (ch: string) => isGlobal(ch)
+  ? `mark:global:${ch}`
+  : markKey(location.hostname, location.pathname, ch)
 
-export async function saveMark(ch: string): Promise<void> {
-  if (isGlobal(ch)) {
-    const at = { url: location.href, x: window.scrollX, y: window.scrollY }
-    return chrome.storage.local.set({ [globalKey(ch)]: at })
-  }
-  const key = markKey(location.hostname, location.pathname, ch)
-  const box = scrolledBox()
-  await chrome.storage.local.set({ [key]: { x: box.scrollX, y: box.scrollY } })
+type Mark = MarkPosition & { url?: string }
+
+export async function saveMark(ch: string, incognito: boolean): Promise<void> {
+  const key = keyFor(ch)
+  const box = isGlobal(ch) ? window : scrolledBox()
+  const position: Mark = { x: box.scrollX, y: box.scrollY }
+  if (isGlobal(ch)) position.url = location.href
+  if (!incognito) return chrome.storage.local.set({ [key]: position })
+  const result = await chrome.runtime.sendMessage({ type: 'savePrivateMark', key, position })
+  if (!(result as { ok?: boolean } | null)?.ok) throw new Error('Could not save the private mark')
 }
 
-export async function jumpMark(ch: string): Promise<boolean> {
+async function readMark(key: string, incognito: boolean): Promise<Mark | undefined> {
+  if (!incognito) return (await chrome.storage.local.get(key))[key] as Mark | undefined
+  const result = await chrome.runtime.sendMessage({ type: 'getPrivateMark', key }) as {
+    position?: Mark
+    ok?: boolean
+  } | null
+  if (!result || result.ok === false) throw new Error('Could not read the private mark')
+  return result.position
+}
+
+export async function jumpMark(ch: string, incognito: boolean): Promise<boolean> {
   if (ch === '`') return jumpBack()
-  const key = isGlobal(ch) ? globalKey(ch) : markKey(location.hostname, location.pathname, ch)
-  const got = await chrome.storage.local.get(key)
-  const pos = got[key] as (MarkPosition & { url?: string }) | undefined
+  const pos = await readMark(keyFor(ch), incognito)
   if (!pos) return false
   if (pos.url !== undefined && pos.url !== location.href) {
-    void chrome.runtime.sendMessage({ type: 'gotoMark', ...pos }).catch(() => {})
+    const result = await chrome.runtime.sendMessage({ type: 'gotoMark', ...pos })
+    if (!(result as { ok?: boolean } | null)?.ok) throw new Error('Could not open the marked page')
     return true
   }
   rememberPosition()

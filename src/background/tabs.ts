@@ -1,4 +1,27 @@
-import { previousTab, reopenClosedTab, updateTabLog } from './tab-log.ts'
+import { focusWindow, forgetTab, noteActive, previousTab, reopenClosedTab, updateTabLog } from './tab-log.ts'
+
+type Tab = chrome.tabs.Tab
+
+export async function visibleTabs(from: Tab): Promise<Tab[]> {
+  const tabs = await chrome.tabs.query({})
+  return tabs.filter(t => t.incognito === from.incognito)
+}
+
+export async function activateTab(from: Tab, target: Tab): Promise<boolean> {
+  const id = target.id
+  if (id === undefined || from.incognito !== target.incognito) return false
+  const updated = await chrome.tabs.update(id, { active: true })
+  const windowId = updated?.windowId ?? target.windowId
+  if (windowId !== from.windowId) {
+    await focusWindow(from, windowId)
+    // Switching windows can leave both tabs active, with no tabs.onActivated event.
+    await updateTabLog(s => {
+      if (from.id !== undefined) noteActive(s, from.id)
+      noteActive(s, id)
+    })
+  }
+  return true
+}
 
 export function resolveTabTarget(index: number, total: number, dir: 1 | -1, repeat = 1): number {
   if (total <= 0) return 0
@@ -19,11 +42,12 @@ export function nextZoom(action: string, current: number, count: number): number
   return Math.min(5, Math.max(0.25, Math.round(next * 100) / 100))
 }
 
-async function moveBy(tab: chrome.tabs.Tab, offset: number): Promise<void> {
-  if (tab.id === undefined) return
+async function moveBy(tab: chrome.tabs.Tab, offset: number): Promise<boolean> {
+  if (tab.id === undefined || !chrome.tabs.move) return false
   const tabs = await chrome.tabs.query({ windowId: tab.windowId })
   const index = resolveTabTarget(tab.index, tabs.length, offset > 0 ? 1 : -1, Math.abs(offset))
   await chrome.tabs.move(tab.id, { index })
+  return true
 }
 
 async function jumpToEdge(tab: chrome.tabs.Tab, edge: 'first' | 'last'): Promise<void> {
@@ -48,16 +72,17 @@ export async function runTabAction(id: string, tab: chrome.tabs.Tab, count = 1):
   const tabId = tab.id
   switch (id) {
     case 'lastTab': {
-      const last = await updateTabLog(s => previousTab(s, tabId ?? -1))
-      if (last !== undefined) await chrome.tabs.update(last, { active: true }).catch(() => {})
-      return true
+      if (tabId === undefined) return false
+      const tabs = await visibleTabs(tab)
+      const available = new Set(tabs.flatMap(t => t.id ?? []))
+      const last = await updateTabLog(s => previousTab(s, tabId, available))
+      const target = last === undefined ? undefined : tabs.find(t => t.id === last)
+      return target ? activateTab(tab, target) : true
     }
     case 'moveTabLeft':
-      await moveBy(tab, -count)
-      return true
+      return moveBy(tab, -count)
     case 'moveTabRight':
-      await moveBy(tab, count)
-      return true
+      return moveBy(tab, count)
     case 'firstTab':
       await jumpToEdge(tab, 'first')
       return true
@@ -88,9 +113,11 @@ export async function runTabAction(id: string, tab: chrome.tabs.Tab, count = 1):
     case 'zoomIn':
     case 'zoomOut':
     case 'zoomReset': {
-      const { getZoom, setZoom } = chrome.tabs
-      if (tabId === undefined || !getZoom || !setZoom) return false
-      await setZoom(tabId, nextZoom(id, await getZoom(tabId), count))
+      const tabs = chrome.tabs
+      if (tabId === undefined || !tabs.getZoom || !tabs.setZoom) return false
+      // WebKit applies Chrome's reset value of zero as a literal zoom factor.
+      const zoom = nextZoom(id, await tabs.getZoom(tabId), count)
+      await tabs.setZoom(tabId, __TARGET__ === 'safari' && zoom === 0 ? 1 : zoom)
       return true
     }
     case 'viewSource':
@@ -103,26 +130,38 @@ export async function runTabAction(id: string, tab: chrome.tabs.Tab, count = 1):
       return true
     case 'moveTabToWindow':
       if (tabId === undefined) return false
-      // Safari's windows.create takes no tabId, so the page is reopened rather than moved.
+      // Safari builds reopen the URL to support hosts that cannot transfer an existing tab.
       if (__TARGET__ !== 'safari') await chrome.windows.create({ tabId })
       else if (tab.url) {
-        await chrome.windows.create({ url: tab.url })
-        await chrome.tabs.remove(tabId)
+        const replacement = await chrome.windows.create({ url: tab.url, incognito: tab.incognito })
+        if (!replacement) return false
+        // Serialize with onRemoved so moving the page doesn't add a duplicate to X.
+        return updateTabLog(async s => {
+          const source = await chrome.tabs.get(tabId)
+          if (source.url !== tab.url || source.windowId !== tab.windowId ||
+              source.index !== tab.index || source.incognito !== tab.incognito) return false
+          await chrome.tabs.remove(tabId)
+          forgetTab(s, tabId)
+          return true
+        })
       } else return false
       return true
     case 'closeOtherTabs':
     case 'closeTabsLeft':
     case 'closeTabsRight': {
       const tabs = await chrome.tabs.query({ windowId: tab.windowId })
-      await chrome.tabs.remove(tabsToClose(id, tabs, tab.index))
+      const current = tabs.find(t => t.id === tabId)
+      if (tabId === undefined || !current) return false
+      const ids = tabsToClose(id, tabs, current.index)
+      if (ids.length) await chrome.tabs.remove(ids)
       return true
     }
     case 'closeTab':
       if (tabId !== undefined) await chrome.tabs.remove(tabId)
       return true
     case 'restoreTab':
-      if (chrome.sessions) await chrome.sessions.restore().catch(() => {})
-      else await reopenClosedTab(tab)
+      if (!chrome.sessions) return reopenClosedTab(tab)
+      await chrome.sessions.restore()
       return true
     case 'duplicateTab':
       if (tabId !== undefined) await chrome.tabs.duplicate(tabId)
