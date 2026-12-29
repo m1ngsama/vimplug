@@ -68,3 +68,8 @@ test('matching nothing reports none', () => {
 test('a label match is preferred over a text match on the same input', () => {
   assert.deepEqual(filterHints([{ label: 'o', text: 'one' }], 'o'), { kind: 'match', index: 0 })
 })
+
+test('password hints use the field description without matching its secret', () => {
+  const field = el({ tagName: 'INPUT', type: 'password', value: 'secret', 'attr:placeholder': 'Password' })
+  assert.equal(hintText(field), 'password')
+})

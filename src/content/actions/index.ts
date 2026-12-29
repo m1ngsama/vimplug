@@ -26,6 +26,7 @@ const OVERLAY_FOR: Record<string, [kind: OverlayKind, newTab?: boolean] | undefi
 interface HintKind {
   newTab?: boolean
   frames?: boolean
+  scroll?: boolean
   copy?: boolean
   keep?: boolean
   hover?: boolean
@@ -35,6 +36,8 @@ const HINT_FOR: Record<string, HintKind | undefined> = {
   hint: {},
   hintNewTab: { newTab: true },
   hintCopyUrl: { copy: true },
+  hintCopyUrls: { copy: true, keep: true },
+  hintScroll: { scroll: true },
   hintFrame: { frames: true },
   hintMulti: { keep: true },
   hintHover: { hover: true },

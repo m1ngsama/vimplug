@@ -83,3 +83,17 @@ test('a label pushed onto a third keeps moving until it is clear', () => {
     { x: 43, y: 0 },
   ])
 })
+
+test('labels in the bottom right stay in the viewport without covering each other', () => {
+  const boxes = [789, 778, 767].map(x => ({ x, y: 588, w: 15, h: 19 }))
+  const places = spread(boxes, 800, 600)
+  assert.ok(places.every(p => p.x >= 0 && p.x + 15 <= 800 && p.y >= 0 && p.y + 19 <= 600))
+  assert.ok(places.every((a, i) => places.slice(i + 1).every(b =>
+    Math.abs(a.x - b.x) >= 15 || Math.abs(a.y - b.y) >= 19,
+  )))
+})
+
+test('case variants in a custom alphabet cannot produce duplicate hints', () => {
+  assert.deepEqual(generateLabels(3, 'fFjj'), ['f', 'jf', 'jj'])
+  assert.deepEqual(generateLabels(3, 'fF'), [])
+})

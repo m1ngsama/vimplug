@@ -6,7 +6,8 @@ export function hintText(el: Element): string {
 
   if (tag === 'INPUT') {
     const input = el as HTMLInputElement
-    raw = input.value || (el.getAttribute('placeholder') ?? '') || (el.getAttribute('aria-label') ?? '')
+    const value = input.type === 'password' ? '' : input.value
+    raw = value || el.getAttribute('placeholder') || el.getAttribute('aria-label') || ''
   } else if (tag === 'IMG') {
     raw = el.getAttribute('alt') ?? ''
   } else {

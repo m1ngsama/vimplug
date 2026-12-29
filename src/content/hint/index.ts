@@ -1,5 +1,5 @@
 import { generateLabels, spread } from './labels.ts'
-import { collectTargets, frameOffset, groupTargets } from './collect.ts'
+import { collectTargets, groupTargets, linkOf, positionOf, reachable } from './collect.ts'
 import { hintText, filterHints } from './text.ts'
 import { applyTheme, type Tokens } from '../../shared/theme.ts'
 import { styleShadow } from '../shadow-style.ts'
@@ -15,7 +15,32 @@ interface Item {
   label: string
   text: string
   el: Element
+  group: Element[]
+  position: { x: number; y: number }
+  url: string | null
   node: HTMLElement
+}
+
+const groupText = (group: Element[]) => group.map(hintText).join('\n')
+
+function displaced(item: Item): boolean {
+  if (!item.el.isConnected) return true
+  const { x, y } = positionOf(item.el)
+  return Math.abs(x - item.position.x) > 1 || Math.abs(y - item.position.y) > 1
+}
+
+function scrollRoots(items: Item[]): Set<EventTarget> {
+  const roots = new Set<EventTarget>([window])
+  for (const item of items) {
+    let el: Element | null = item.el
+    while (el) {
+      const root = el.getRootNode() as Document | ShadowRoot
+      if (root === document || roots.has(root)) break
+      roots.add(root)
+      el = 'host' in root ? root.host : root.defaultView?.frameElement ?? null
+    }
+  }
+  return roots
 }
 
 const STYLE = `
@@ -41,15 +66,21 @@ const STYLE = `
   background: color-mix(in srgb, var(--vp-accent) 35%, transparent);
 }
 .h[data-hit] { box-shadow: 0 0 0 2px color-mix(in srgb, var(--vp-accent) 45%, transparent) }
+.h[data-selected] { background: var(--vp-accent-fg); color: var(--vp-accent) }
+.status {
+  position: fixed; left: 12px; bottom: 12px; padding: 4px 10px; border-radius: 6px;
+  background: var(--vp-bg); color: var(--vp-fg); font: 13px/1.5 system-ui;
+  width: max-content; max-width: calc(100vw - 44px);
+}
 @media (prefers-reduced-motion: reduce) { .h { transition: none } }
 `
 
 const FOCUSABLE = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'IFRAME'])
 const SETTLE_MS = 200
 // The size .h renders at: 11px bold monospace, 3px padding and a 1px border each side.
-const LABEL_CHAR_PX = 6.7
+const LABEL_CHAR_PX = 7
 const LABEL_PAD_PX = 8
-const LABEL_HEIGHT_PX = 18.5
+const LABEL_HEIGHT_PX = 19
 
 function pointAt(el: Element) {
   const r = el.getBoundingClientRect()
@@ -90,6 +121,7 @@ function realClick(el: Element): void {
 
 export interface HintOptions {
   chars: string
+  confirmText: boolean
   newTab: boolean
   copy: boolean
   keep: boolean
@@ -99,21 +131,26 @@ export interface HintOptions {
   notify(text: string): void
   onEnd(): void
   targets?: Element[]
+  choosePane?(el: Element): void
+}
+
+function linkTarget(el: Element, copy: boolean): string | null {
+  const url = linkOf(el)
+  return url && (copy || /^https?:\/\//i.test(url)) ? url : null
+}
+
+function copyLinks(urls: string[], notify: HintOptions['notify']): void {
+  if (!navigator.clipboard) return notify('Clipboard unavailable on this page')
+  navigator.clipboard.writeText(urls.join('\n')).then(
+    () => notify(urls.length === 1 ? 'Copied link' : `Copied ${urls.length} links`),
+    () => notify('Copy failed'),
+  )
 }
 
 function activate(el: Element, o: HintOptions, shifted: boolean): void {
+  if (o.choosePane) return o.choosePane(el)
   if (o.hover) return hover(el)
-  const href = el.tagName === 'A' ? el.getAttribute('href') : null
-  const url = href ? new URL(href, location.href).href : null
-  if (o.copy) {
-    if (url) {
-      navigator.clipboard.writeText(url).then(
-        () => o.notify('Copied link'),
-        () => o.notify('Copy failed'),
-      )
-    }
-    return
-  }
+  const url = linkOf(el)
   if ((o.newTab || shifted) && url) {
     o.open(url, true, shifted)
     return
@@ -126,29 +163,32 @@ function activate(el: Element, o: HintOptions, shifted: boolean): void {
 }
 
 export function startHint(o: HintOptions): HintSession | null {
-  const targets = o.targets ?? collectTargets(document)
+  const linksOnly = o.copy || o.keep
+  const targets = o.targets ?? collectTargets(
+    document,
+    linksOnly ? el => linkTarget(el, o.copy) !== null : undefined,
+  )
   if (targets.length === 0) return null
 
   const groups = groupTargets(targets)
-  const labels = generateLabels(groups.length, o.chars.toLowerCase())
+  const labels = generateLabels(groups.length, o.chars)
   if (labels.length === 0) return null
 
   const host = document.createElement('div')
-  host.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;z-index:2147483647'
+  host.style.cssText = 'position:fixed;inset:0 auto auto 0;width:0;height:0;margin:0;' +
+    'padding:0;border:0;overflow:visible;pointer-events:none;z-index:2147483647'
   const shadow = host.attachShadow({ mode: 'closed' })
   styleShadow(shadow, STYLE)
 
+  const positions = groups.map(group => positionOf(group[0]!))
   const places = spread(
-    groups.map((group, i) => {
-      const r = group[0]!.getBoundingClientRect()
-      const off = frameOffset(group[0]!)
-      return {
-        x: Math.max(0, r.left + off.x),
-        y: Math.max(0, r.top + off.y),
-        w: labels[i]!.length * LABEL_CHAR_PX + LABEL_PAD_PX,
-        h: LABEL_HEIGHT_PX,
-      }
-    }),
+    positions.map((at, i) => ({
+      ...at,
+      w: labels[i]!.length * LABEL_CHAR_PX + LABEL_PAD_PX,
+      h: LABEL_HEIGHT_PX,
+    })),
+    innerWidth,
+    innerHeight,
   )
 
   const items: Item[] = groups.map((group, i) => {
@@ -159,40 +199,78 @@ export function startHint(o: HintOptions): HintSession | null {
     node.style.top = `${places[i]!.y}px`
     node.style.left = `${places[i]!.x}px`
     shadow.append(node)
-    return { label: labels[i]!, text: group.map(hintText).join('\n'), el, node }
+    return {
+      label: labels[i]!, text: groupText(group), el, group, node,
+      position: positions[i]!, url: linkOf(el),
+    }
   })
+
+  const batch = o.copy && o.keep ? new Map<string, HTMLElement>() : null
+  const status = batch ? document.createElement('div') : null
+  if (status) {
+    status.className = 'status'
+    status.textContent = 'Select links · Enter to copy · Esc to cancel'
+    shadow.append(status)
+  }
 
   applyTheme(host, o.theme)
   document.body.append(host)
+  // A page dialog or popover paints above even the largest z-index.
+  if (typeof host.showPopover === 'function') {
+    host.popover = 'manual'
+    host.showPopover()
+    if (!host.matches(':popover-open')) host.removeAttribute('popover')
+  }
 
   let typed = ''
-  let shifted = false
+  const shifts: boolean[] = []
   let settling: ReturnType<typeof setTimeout> | undefined
 
   const invalidate = () => o.onEnd()
   // The last frame of a halted scroll still reports its event after the hints are drawn.
   const drawnAt = [scrollX, scrollY]
   const moved = () => {
-    if (scrollX !== drawnAt[0] || scrollY !== drawnAt[1]) invalidate()
+    if (scrollX !== drawnAt[0] || scrollY !== drawnAt[1] || items.some(displaced)) invalidate()
   }
-  window.addEventListener('scroll', moved, { passive: true })
+  const roots = scrollRoots(items)
+  for (const root of roots) root.addEventListener('scroll', moved, { passive: true, capture: true })
   window.addEventListener('resize', invalidate, { passive: true })
 
   const cleanup = () => {
     clearTimeout(settling)
-    window.removeEventListener('scroll', moved)
+    for (const root of roots) root.removeEventListener('scroll', moved, true)
     window.removeEventListener('resize', invalidate)
     host.remove()
   }
 
   const fire = (item: Item): void => {
-    if (o.keep) {
-      activate(item.el, o, true)
+    const { el, url } = item
+    if (displaced(item) || !reachable(el) || linkOf(el) !== url || groupText(item.group) !== item.text) {
+      o.notify(linksOnly ? 'Link no longer available' : 'Target changed')
+      return o.onEnd()
+    }
+    if (linksOnly) {
+      if (!url) return o.onEnd()
+      if (batch && status) {
+        const previous = batch.get(url)
+        if (previous) {
+          batch.delete(url)
+          previous.removeAttribute('data-selected')
+        } else {
+          batch.set(url, item.node)
+          item.node.setAttribute('data-selected', '')
+        }
+        status.textContent = `${batch.size} selected · Enter to copy · Esc to cancel`
+      } else if (o.copy) {
+        copyLinks([url], o.notify)
+        return o.onEnd()
+      } else o.open(url, true, true)
       typed = ''
+      shifts.length = 0
       return show()
     }
     cleanup()
-    activate(item.el, o, shifted)
+    activate(el, o, shifts.includes(true))
     o.onEnd()
   }
 
@@ -228,7 +306,7 @@ export function startHint(o: HintOptions): HintSession | null {
 
     if (result.indexes.length === 1) {
       // A label prefix waits for the rest of the label: a truncated label set can leave one label under a letter.
-      if (result.by === 'text') {
+      if (result.by === 'text' && !o.confirmText) {
         const only = items[result.indexes[0]!]!
         settling = setTimeout(() => fire(only), SETTLE_MS)
       }
@@ -241,15 +319,20 @@ export function startHint(o: HintOptions): HintSession | null {
       const next = typed + ch.toLowerCase()
       if (filterHints(items, next).kind === 'none') return
       typed = next
-      shifted ||= shift || ch !== ch.toLowerCase()
+      shifts.push(shift || ch !== ch.toLowerCase())
       show()
     },
     back() {
       if (typed === '') return o.onEnd()
       typed = typed.slice(0, -1)
+      shifts.pop()
       show()
     },
     confirm() {
+      if (batch && typed === '' && batch.size) {
+        copyLinks([...batch.keys()], o.notify)
+        return o.onEnd()
+      }
       const result = filterHints(items, typed)
       if (typed !== '' && result.kind === 'filter') fire(items[result.indexes[0]!]!)
     },

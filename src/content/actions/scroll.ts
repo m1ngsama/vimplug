@@ -85,10 +85,13 @@ export class Scroller {
   press(action: string, keyId: string | null, count = 1): boolean {
     const probe = scrollDelta(action, this.#opts(), windowBox())
     if (!probe) return false
-    const axis: 'x' | 'y' = probe.left !== 0 ? 'x' : 'y'
+    const horizontal = probe.left !== 0 || action === 'scrollToStart' || action === 'scrollToEnd'
+    const axis = horizontal ? 'x' : 'y'
     const dir: -1 | 1 = (probe.left || probe.top) >= 0 ? 1 : -1
     if (settled(this.#axes.x) && settled(this.#axes.y)) {
-      this.#box = resolveScrollBox(this.#focused(), axis, dir, this.#clicked())
+      // An absolute motion's direction depends on the pane we have yet to choose.
+      const direction = ABSOLUTE.has(action) ? undefined : dir
+      this.#box = resolveScrollBox(this.#focused(), axis, direction, this.#clicked())
     }
 
     const raw = scrollDelta(action, this.#opts(), this.#box, count)

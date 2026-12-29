@@ -2,6 +2,10 @@ import { OPTION_SCHEMA } from '../shared/config.ts'
 
 export const LABELS: Record<string, { label: string; help: string }> = {
   hintChars: { label: 'Hint characters', help: 'Letters used to label hints, in order.' },
+  hintConfirm: {
+    label: 'Confirm text hints',
+    help: 'Press Enter to follow a text match. A complete hint label still works immediately.',
+  },
   keyMatching: {
     label: 'Key matching',
     help: 'Physical matches the key position, so bindings hold under an IME or a non-QWERTY layout.',

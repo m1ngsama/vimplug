@@ -26,8 +26,10 @@ export function isFocusable(el: Element): boolean {
 const viewOf = (el: Element): Window => el.ownerDocument.defaultView ?? window
 
 function onScreen(el: Element): boolean {
-  const r = el.getBoundingClientRect()
-  const view = viewOf(el)
+  return visibleRect(el.getBoundingClientRect(), viewOf(el))
+}
+
+function visibleRect(r: DOMRect, view: Window): boolean {
   return (
     r.width > 0 &&
     r.height > 0 &&
@@ -38,12 +40,18 @@ function onScreen(el: Element): boolean {
   )
 }
 
-export function frameOffset(el: Element): { x: number; y: number } {
-  const at = { x: 0, y: 0 }
+function frameOrigin(frame: Element) {
+  const r = frame.getBoundingClientRect()
+  return { x: r.left + frame.clientLeft, y: r.top + frame.clientTop }
+}
+
+export function positionOf(el: Element) {
+  const { x, y } = el.getBoundingClientRect()
+  const at = { x, y }
   for (let f = viewOf(el).frameElement; f; f = viewOf(f).frameElement) {
-    const r = f.getBoundingClientRect()
-    at.x += r.left + f.clientLeft
-    at.y += r.top + f.clientTop
+    const offset = frameOrigin(f)
+    at.x += offset.x
+    at.y += offset.y
   }
   return at
 }
@@ -54,19 +62,25 @@ function hiddenToggleLabel(el: Element): Element | null {
   return Array.from(input.labels ?? []).find(onScreen) ?? null
 }
 
-function linkOf(el: Element): string | null {
+export function linkOf(el: Element): string | null {
   if (el.tagName !== 'A') return null
-  const raw = el.getAttribute('href') ?? ''
-  return raw === '' || /^(#|javascript:)/i.test(raw) ? null : (el as HTMLAnchorElement).href
+  const raw = el.getAttribute('href')?.trim()
+  if (!raw || raw === '#') return null
+  const link = el as HTMLAnchorElement
+  const href = link.href
+  return href.startsWith('javascript:') || link.protocol === ':' ? null : href
 }
 
 export function groupTargets(targets: Element[]): Element[][] {
   const groups: Element[][] = []
   const rows: Array<{ href: string; top: number; bottom: number; group: Element[] }> = []
   for (const el of targets) {
-    const href = linkOf(el)
+    const url = linkOf(el)
+    const href = url && !el.getAttribute('href')!.trim().startsWith('#') ? url : null
     const { top, bottom } = el.getBoundingClientRect()
-    const row = href && rows.find(r => r.href === href && top < r.bottom && r.top < bottom)
+    const row = href && rows.find(r =>
+      r.href === href && r.group[0]!.ownerDocument === el.ownerDocument && top < r.bottom && r.top < bottom,
+    )
     if (row) {
       row.group.push(el)
       continue
@@ -78,23 +92,29 @@ export function groupTargets(targets: Element[]): Element[][] {
   return groups
 }
 
-const FIELDS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
 const INSET = 2
 
-function reachable(el: Element): boolean {
-  if (FIELDS.has(el.tagName)) return true
+function hitAt(el: Element, x: number, y: number): boolean {
+  const root = el.getRootNode() as Document | ShadowRoot
+  if (!el.contains(root.elementFromPoint(x, y))) return false
+  // A frame can be covered in its parent even when the child document hits the target.
+  const frame = viewOf(el).frameElement
+  if (!frame) return true
+  const origin = frameOrigin(frame)
+  return hitAt(frame, x + origin.x, y + origin.y)
+}
+
+export function reachable(el: Element): boolean {
+  if (!el.isConnected || disabled(el) || el.matches(':disabled')) return false
   const r = el.getBoundingClientRect()
-  const left = Math.max(r.left, 0) + INSET
   const view = viewOf(el)
+  if (!visibleRect(r, view)) return false
+  const left = Math.max(r.left, 0) + INSET
   const right = Math.min(r.right, view.innerWidth) - INSET
   const top = Math.max(r.top, 0) + INSET
   const bottom = Math.min(r.bottom, view.innerHeight) - INSET
-  const root = el.getRootNode() as Document | ShadowRoot
   const points = [[(left + right) / 2, (top + bottom) / 2], [left, top], [right, top], [left, bottom], [right, bottom]]
-  return points.some(([x, y]) => {
-    const hit = root.elementFromPoint(x!, y!)
-    return hit !== null && (el.contains(hit) || hit.contains(el))
-  })
+  return points.some(([x, y]) => hitAt(el, x!, y!))
 }
 
 const up = (el: Element): Element | null =>
@@ -103,18 +123,21 @@ const up = (el: Element): Element | null =>
 const pointer = (el: Element | null): boolean =>
   el !== null && getComputedStyle(el).cursor === 'pointer'
 
-export function collectTargets(root: Document | ShadowRoot): Element[] {
+export function collectTargets(
+  root: Document | ShadowRoot,
+  accept?: (el: Element) => boolean,
+): Element[] {
   const seen = new Set<Element>()
   const controls = new Set<Element>()
   const walk = (r: Document | ShadowRoot) => {
     for (const el of r.querySelectorAll('*')) {
-      if (isControl(el)) {
-        const target = onScreen(el) ? el : hiddenToggleLabel(el)
+      if (accept ? accept(el) && !disabled(el) : isControl(el)) {
+        const target = onScreen(el) ? el : accept ? null : hiddenToggleLabel(el)
         if (target) {
           seen.add(target)
           controls.add(target)
         }
-      } else if (onScreen(el) && (isFocusable(el) || (pointer(el) && !pointer(up(el))))) {
+      } else if (!accept && onScreen(el) && (isFocusable(el) || (pointer(el) && !pointer(up(el))))) {
         seen.add(el)
       }
       const shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot

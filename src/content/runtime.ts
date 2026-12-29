@@ -8,6 +8,8 @@ import { deepActiveElement, modeForFocus, ownsEscape } from './focus.ts'
 import { runAction, openTarget, type ActionContext } from './actions/index.ts'
 import { clipboardTarget } from './actions/clipboard.ts'
 import { Scroller } from './actions/scroll.ts'
+import { isScrollArea } from './actions/scroll-target.ts'
+import { collectTargets, reachable } from './hint/collect.ts'
 import { keyId } from '../shared/keys.ts'
 import { CountBuffer } from '../shared/count.ts'
 import { startHint, type HintSession } from './hint/index.ts'
@@ -86,9 +88,10 @@ async function main(): Promise<void> {
     matcher.reset()
     indicator.prefix(matcher)
   }
+  let pane: Element | null = null
   const scroller = new Scroller(
     () => site.options,
-    () => deepActiveElement(document),
+    () => pane?.isConnected ? pane : deepActiveElement(document),
     () => clicked,
   )
   let clicked: Element | null = null
@@ -96,6 +99,7 @@ async function main(): Promise<void> {
     'mousedown',
     e => {
       cancelPrefix()
+      pane = null
       const at = e.composedPath()[0]
       if (at instanceof Element) clicked = at
     },
@@ -126,16 +130,14 @@ async function main(): Promise<void> {
   const ctx: ActionContext = {
     opts: site.options,
     enter: (m: Mode) => modes.enter(m),
-    startHint: ({ newTab = false, frames = false, copy = false, keep = false, hover = false }) => {
+    startHint: ({ newTab = false, frames, scroll, copy = false, keep = false, hover = false }) => {
       scroller.stop()
-      const targets = frames
-        ? Array.from(document.querySelectorAll('iframe')).filter(f => {
-            const r = f.getBoundingClientRect()
-            return r.width > 0 && r.height > 0
-          })
-        : undefined
+      let targets: Element[] | undefined
+      if (scroll) targets = collectTargets(document, isScrollArea)
+      if (frames) targets = Array.from(document.querySelectorAll('iframe')).filter(reachable)
       const session = startHint({
         chars: site.options.hintChars,
+        confirmText: site.options.hintConfirm,
         newTab,
         copy,
         keep,
@@ -147,6 +149,10 @@ async function main(): Promise<void> {
           if (modes.current === 'hint') modes.enter('normal')
         },
         targets,
+        choosePane: scroll ? el => {
+          pane = el
+          indicator.flash('Scroll area selected')
+        } : undefined,
       })
       if (!session) return false
       hint = session
@@ -408,6 +414,7 @@ async function main(): Promise<void> {
     modes.enter(modeForFocus(field))
   }
   const onFocus = () => {
+    pane = null
     syncMode()
   }
   const onFocusOut = () => queueMicrotask(syncMode)

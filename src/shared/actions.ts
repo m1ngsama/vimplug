@@ -86,6 +86,8 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: 'hintCopyUrl', description: 'Copy a link URL by hint', group: 'Open', scope: 'content', defaultKeys: ['yf'] },
   { id: 'help', description: 'Show keyboard help', group: 'Modes', scope: 'content', defaultKeys: ['?'] },
 
+  { id: 'hintCopyUrls', description: 'Copy multiple link URLs by hint', group: 'Open', scope: 'content', defaultKeys: [] },
+  { id: 'hintScroll', description: 'Choose a scroll area by hint', group: 'Scroll', scope: 'content', defaultKeys: [] },
   { id: 'hintFrame', description: 'Focus an iframe by hint', group: 'Open', scope: 'content', defaultKeys: ['gf'] },
   { id: 'focusTopFrame', description: 'Return focus from an iframe to the page', group: 'Navigation', scope: 'content', defaultKeys: ['gF'] },
 

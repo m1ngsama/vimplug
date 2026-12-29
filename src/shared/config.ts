@@ -6,6 +6,7 @@ import { SCHEME_NAMES } from './theme.ts'
 
 export interface Options {
   hintChars: string
+  hintConfirm: boolean
   keyMatching: KeyMatching
   scrollStep: number
   scrollSmooth: boolean
@@ -35,6 +36,7 @@ type SiteStmt = Extract<Stmt, { kind: 'site' }>
 
 const DEFAULT_OPTIONS: Options = {
   hintChars: 'fjdkslaghrueiwo',
+  hintConfirm: false,
   keyMatching: 'physical',
   scrollStep: 60,
   scrollSmooth: true,
@@ -75,6 +77,7 @@ interface OptionDef {
 
 export const OPTION_SCHEMA: readonly OptionDef[] = [
   { key: 'hintChars', type: 'text' },
+  { key: 'hintConfirm', type: 'boolean' },
   { key: 'keyMatching', type: 'choice', choices: ['physical', 'logical'] },
   { key: 'scrollStep', type: 'number' },
   { key: 'scrollSmooth', type: 'boolean' },
