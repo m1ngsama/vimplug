@@ -35,6 +35,16 @@ test('skips disabled and readonly fields', () => {
   assert.equal(nthTextField([off, locked, open], visible, 1), open)
 })
 
+test('a read-only editor does not count toward the requested field', () => {
+  const editor = el({
+    tagName: 'DIV',
+    isContentEditable: true,
+    getAttribute: (name: string) => name === 'aria-readonly' ? 'true' : null,
+  })
+  const input = el({ tagName: 'INPUT', type: 'text' })
+  assert.equal(nthTextField([editor, input], visible, 1), input)
+})
+
 test('a count picks the nth eligible field', () => {
   const a = el({ tagName: 'INPUT', type: 'text' })
   const off = el({ tagName: 'INPUT', type: 'text', disabled: true })
