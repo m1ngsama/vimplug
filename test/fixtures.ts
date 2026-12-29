@@ -171,8 +171,19 @@ const PAGES: Record<string, string> = {
 }
 
 export async function serveFixtures(): Promise<{ base: string; stop(): Promise<void> }> {
+  let generation = 0
   const server = createServer((req, res) => {
     const path = (req.url ?? '').split('?')[0] ?? ''
+    if (path === '/cache-probe.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'public, max-age=3600' })
+      res.end(`document.title = 'generation-${++generation}'`)
+      return
+    }
+    if (path === '/cache-probe') {
+      res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' })
+      res.end('<!doctype html><body><script src="/cache-probe.js"></script></body>')
+      return
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
     res.end(`<!doctype html><html>${PAGES[path] ?? '<body>not found</body>'}</html>`)
   })
