@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.0.20] - 2026-12-30
+
+### Changed
+
+- Scroll keys (`j`, `k`, `u`, `d`, and held repeats) now respond on the first
+  frame instead of the second, cutting initial latency by one frame (~16 ms at
+  60 Hz).
+- Rapid key presses no longer produce a frozen frame between them. Each press
+  cancels the pending animation callback and moves pixels immediately.
+- Safari: holding a scroll key now promotes the scroll layer to its own
+  compositor layer (`will-change: scroll-position`) and blocks pointer
+  hit-tests for the duration, preventing hover repaints from competing with
+  scrolling.
+- Chrome: a transparent pointer shield activates only when frames are dropping
+  (two consecutive frames longer than 30 ms), so normal interactions on pages
+  with hover effects are unaffected.
+
 ## [0.0.19] - 2026-12-29
 
 ### Added
@@ -36,4 +53,5 @@
 
 [Earlier releases](https://github.com/m1ngsama/vimplug/releases)
 
+[0.0.20]: https://github.com/m1ngsama/vimplug/compare/v0.0.19...v0.0.20
 [0.0.19]: https://github.com/m1ngsama/vimplug/compare/v0.0.18...v0.0.19
