@@ -34,6 +34,7 @@ export function pickScrollable(
 }
 
 export interface ScrollBox {
+  el?: Element
   height: number
   scrollX: number
   scrollY: number
@@ -65,6 +66,7 @@ export function isScrollArea(el: Element): boolean {
 
 function boxOfElement(el: Element): ScrollBox {
   return {
+    el,
     get height() {
       return el.clientHeight
     },

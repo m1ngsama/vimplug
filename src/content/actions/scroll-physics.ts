@@ -13,7 +13,7 @@ export interface ScrollOptions {
 }
 
 const MIN_MS = 100
-const SETTLE_MS = 75
+export const SETTLE_MS = 75
 const CRUISE_PX = 150
 const FRAME_MS = 1000 / 60
 
